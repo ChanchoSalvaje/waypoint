@@ -104,7 +104,9 @@ function tucsonDate(value,withTime=false){
 }
 function postCard(post,activeById){
  const active=activeById.get(post.id),status=active?.stage||(post.decision==='Close'?'Closed by you':post.decision==='Pursue'?'Pursuing':post.status);
- const observed=post.firstSeenAt?(post.usesCreatedTime?'Logged ':'First seen ')+tucsonDate(post.firstSeenAt,true):'Logged '+post.dateFound;
+ const seen=tucsonDate(post.firstSeenAt,true);
+ const observed=seen?(post.usesCreatedTime?'Logged ':'First seen ')+seen:
+  (post.dateFound?'Logged '+post.dateFound:'Discovery date unknown');
  const employer=tucsonDate(post.employerAt);
  const source=link(post.applyUrl||post.sourceUrl,'View posting');
  return `<article class="job-card post-card"><div class="post-top"><div class="post-identity"><strong class="company">${esc(post.company||'Company unknown')}</strong><span class="tag ${status==='Needs verification'?'partial':''}">${esc(status)}</span></div>${fitBadge(active||post)}</div>
