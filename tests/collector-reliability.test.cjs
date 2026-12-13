@@ -32,3 +32,60 @@ test('unresolved Running receipt blocks a second collector without additional wr
 test('invalid invocation never creates a receipt',async()=>{const f=fixture();assert.equal((await f.handler({body:'{}'})).statusCode,405);assert.equal((await f.handler({body:'{"next_run":"invalid"}'})).statusCode,405);assert.equal(f.rows[schema.runs].length,0);});
 test('Airtable POST 5xx is not automatically retried',async t=>{const previous=process.env.AIRTABLE_TOKEN;process.env.AIRTABLE_TOKEN='synthetic-fixture-only';t.after(()=>{if(previous===undefined)delete process.env.AIRTABLE_TOKEN;else process.env.AIRTABLE_TOKEN=previous;});let calls=0;await assert.rejects(request('fixture',{method:'POST'},async()=>{calls++;return{ok:false,status:503};}),/503/);assert.equal(calls,1);});
 test('source freshness distinguishes failure, stale, future, paused and fresh reads',()=>{const now=new Date('2026-11-16T01:10:00Z'),base={Enabled:true};assert.equal(M.sourceHealth(base,now).label,'Not yet verified');assert.equal(M.sourceHealth({...base,'Last Success':'2026-11-15T22:00:00Z'},now).label,'Read overdue');assert.equal(M.sourceHealth({...base,'Last Success':'2026-11-16T01:00:00Z','Last Error':'failure'},now).label,'Latest read failed');assert.equal(M.sourceHealth({...base,'Last Success':'2026-11-16T02:00:00Z'},now).label,'Check source timestamp');assert.equal(M.sourceHealth({...base,'Last Success':'2026-11-16T00:00:00Z'},now).kind,'ready');assert.equal(M.sourceHealth({},now).label,'Paused');});
+
+test('75 feeds baseline without flooding, then dedupe across simultaneous reads',async()=>{
+  const f=fixture({baseline:null});
+  const sources=f.rows[schema.sources];
+  for(let i=1;i<75;i++) sources.push({id:'recTest'+i,fields:{...sources[0].fields}});
+  sources.push({id:'recOff',fields:{[S.Enabled]:false}});
+  await f.handler(event);
+  assert.equal(f.leadCreates(),0);
+  assert.equal(JSON.parse(f.rows[schema.runs][0].fields[R.Details]).completed,75);
+  assert.equal(sources.filter(s=>s.fields[S['Last Success']]).length,75);
+  for(const s of sources.slice(0,75)) s.fields[S['Known Job IDs']]='[]';
+  f.advance(); await f.handler(event);
+  assert.equal(f.leadCreates(),1);
+  assert.equal(f.rows[schema.runs][1].fields[R.Status],'Success');
+  f.advance(); await f.handler(event);
+  assert.equal(f.leadCreates(),1);
+});
+
+test('capacity guard rejects more than 75 enabled sources before changing them', async()=>{
+  const f=fixture(), sources=f.rows[schema.sources];
+  for(let i=1;i<76;i++) sources.push({id:'recTest'+i,fields:{...sources[0].fields}});
+  assert.equal((await f.handler(event)).statusCode,500);
+  assert.match(f.rows[schema.runs][0].fields[R.Details],/capacity/);
+  assert.ok(sources.every(s=>!s.fields[S['Last Attempt']]));
+});
+
+test('Workday accepts only the configured public feed and keeps the requisition stable',async()=>{
+  const {fetchBoard,boardUrl}=require('../netlify/functions/lib/boards');
+  const board='sample.wd12:Careers', root='https://sample.wd12.myworkdayjobs.com/Careers/';
+  const read=xml=>fetchBoard('Workday',board,async(url,options)=>{
+    assert.equal(url,root+'siteMap.xml');assert.equal(options.redirect,'error');
+    return {ok:true,text:async()=>xml};
+  });
+  const xml=url=>'<urlset><url><loc>'+url+'</loc></url></urlset>';
+  const [first]=await read(xml(root+'job/Remote-USA/Sr--Program-Manager_JR12-1'));
+  const [again]=await read(xml(root+'job/Program-Manager_JR12-1'));
+  assert.equal(first.key,again.key); assert.equal(first.location,'Remote USA');
+  assert.equal(first.title,'Sr Program Manager');assert.equal(first.timestamp,null);
+  assert.equal(again.location,'');
+  assert.throws(()=>boardUrl('Workday','other.example:bad/../site'),/Invalid/);
+  await assert.rejects(read(xml('https://example.org/job/Test_JR12')),/Invalid/);
+  await assert.rejects(read('<html>busy</html>'),/Incomplete/);
+  await assert.rejects(read('<urlset><url></url></urlset>'),/Incomplete/);
+});
+
+test('US SmartRecruiters listings paginate and reject missing pages',async()=>{
+  const {fetchBoard}=require('../netlify/functions/lib/boards');
+  const page=missing=>async url=>{
+    const uri=new URL(url), offset=Number(uri.searchParams.get('offset'));
+    assert.equal(uri.searchParams.get('country'),'us');
+    return {ok:true,json:async()=>({offset,totalFound:2,content:offset&&missing?[]:[
+      {name:'PMO Director',company:{identifier:'sample'},id:String(offset+1)}]})};
+  };
+  const jobs=await fetchBoard('SmartRecruiters','sample',page(false));
+  assert.deepEqual(jobs.map(j=>j.key),['sr:1','sr:2']);
+  await assert.rejects(fetchBoard('SmartRecruiters','sample',page(true)),/Incomplete/);
+});
