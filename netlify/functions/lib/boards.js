@@ -1,12 +1,18 @@
-// Public, documented job-board GET APIs only. No applications, scraping or credentials.
+// Public job-board GET APIs and employer-published XML sitemaps only. No applications, scraping or credentials.
 const clean = value => String(value || '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/<[^>]*>/g, ' ').replace(/&amp;/g, '&').replace(/&nbsp;/g, ' ').replace(/[ \t]+/g, ' ').trim();
 const stamp = value => { if (value == null || value === '') return null; const d = new Date(value); return Number.isFinite(d.getTime()) ? d.toISOString() : null; };
 function boardUrl(provider, board) {
+  if (provider === 'Workday') {
+    const match = /^([a-z0-9-]+\.wd\d{1,3}):([a-zA-Z0-9_-]{1,100})$/.exec(board);
+    if (!match) throw new Error('Invalid Workday board identifier.');
+    return 'https://' + match[1] + '.myworkdayjobs.com/' + match[2] + '/siteMap.xml';
+  }
   if (!/^[A-Za-z0-9_-]{1,100}$/.test(board)) throw new Error('Invalid board identifier.');
   const slug = encodeURIComponent(board);
   if (provider === 'Greenhouse') return `https://boards-api.greenhouse.io/v1/boards/${slug}/jobs?content=true`;
   if (provider === 'Lever') return `https://api.lever.co/v0/postings/${slug}?mode=json&limit=100&skip=0`;
   if (provider === 'Ashby') return `https://api.ashbyhq.com/posting-api/job-board/${slug}?includeCompensation=true`;
+  if (provider === 'SmartRecruiters') return 'https://api.smartrecruiters.com/v1/companies/' + slug + '/postings?country=us&limit=100&offset=0';
   throw new Error('Unsupported job-board provider.');
 }
 function normalize(provider, board, payload) {
@@ -18,13 +24,63 @@ function normalize(provider, board, payload) {
     return { key: `ashby:${j.id || j.jobUrl?.split('/').filter(Boolean).pop()}`, id: String(j.id || j.jobUrl?.split('/').filter(Boolean).pop() || ''), title: j.title, location: `${j.location || ''}${j.workplaceType ? ' · ' + j.workplaceType : ''}`, url: j.jobUrl, apply: j.applyUrl || j.jobUrl, text: [j.descriptionPlain || clean(j.descriptionHtml), j.compensation?.compensationTierSummary || ''].filter(Boolean).join('\n'), timestamp: stamp(j.publishedAt), timestampKind: 'Employer last published' };
   });
 }
+// These feeds can be windows into the board. Keep listing evidence separate
+// from full descriptions, work-mode eligibility and original posting dates.
+function workdayListings(board, xml) {
+  const root = boardUrl('Workday', board).replace(/siteMap\.xml$/, 'job/');
+  const links = [...xml.matchAll(/<loc>\s*([^<]+?)\s*<\/loc>/g)];
+  if (!/<urlset[ >]/.test(xml) || !/<\/urlset>\s*$/.test(xml) ||
+      !links.length || links.length !== (xml.match(/<url>/g) || []).length) {
+    throw new Error('Incomplete or empty Workday feed.');
+  }
+  const seen = new Set(), jobs = [];
+  const label = part => decodeURIComponent(part).replace(/[-_]+/g, ' ').trim();
+  for (const [,url] of links) {
+    const path = url.slice(root.length).split('/');
+    if (!url.startsWith(root) || ![1,2].includes(path.length) || new URL(url).href !== url ||
+        /[?#\\]/.test(url)) throw new Error('Invalid Workday listing URL.');
+    const slug = path.pop(), split = slug.lastIndexOf('_'), id = slug.slice(split+1);
+    if (split < 0 || !/^[a-zA-Z0-9.-]+$/.test(id)) throw new Error('Invalid Workday requisition.');
+    if (seen.has(id)) continue;
+    seen.add(id);
+    jobs.push({id, key:'wd:'+board.toLowerCase()+':'+id, title:label(slug.slice(0,split)) || id,
+      location:label(path[0] || ''), url, apply:url, text:'', timestamp:null, timestampKind:'Not supplied'});
+  }
+  return jobs;
+}
+function usListings(board, data, offset) {
+  if (data?.offset !== offset || !Number.isInteger(data.totalFound) || data.totalFound < 0 ||
+      !Array.isArray(data.content)) throw new Error('Invalid SmartRecruiters page.');
+  return data.content.map(j => {
+    if (!/^[0-9]+$/.test(j.id || '') || !j.name || j.company?.identifier?.toLowerCase() !== board.toLowerCase()) {
+      throw new Error('Invalid SmartRecruiters posting.');
+    }
+    const url = 'https://jobs.smartrecruiters.com/'+board+'/'+j.id;
+    return {id:String(j.id), key:'sr:'+j.id, title:j.name, location:j.location?.fullLocation || '',
+      url, apply:url, text:'', timestamp:stamp(j.releasedDate), timestampKind:j.releasedDate ? 'Employer last published' : 'Not supplied'};
+  });
+}
 async function fetchBoard(provider, board, fetcher = fetch) {
   let url = boardUrl(provider, board), data, jobs = [], seen = new Set();
+  const budget = AbortSignal.timeout(45000);
   for (let page = 0; page < 100; page++) {
-    const response = await fetcher(url, { signal: AbortSignal.timeout(20000), headers: { Accept: 'application/json', 'User-Agent': 'Waypoint/2 (personal career research)' } });
+    const response = await fetcher(url, { signal: AbortSignal.any([budget, AbortSignal.timeout(20000)]), redirect:'error', headers: { Accept: provider === 'Workday' ? 'application/xml' : 'application/json', 'User-Agent': 'Waypoint/2 (personal career research)' } });
     if (!response.ok) throw new Error(`Board returned HTTP ${response.status}.`);
-    data = await response.json(); const batch = normalize(provider, board, data);
-    if (batch.some(j => !j.id || !j.title || !/^https:\/\//.test(j.url || ''))) throw new Error('Provider returned an invalid posting.');
+    if (provider === 'Workday') return workdayListings(board, await response.text());
+    data = await response.json();
+    if (provider === 'SmartRecruiters') {
+      const batch = usListings(board, data, jobs.length);
+      for (const job of batch) {
+        if (seen.has(job.id)) throw new Error('Repeated SmartRecruiters listing.');
+        seen.add(job.id); jobs.push(job);
+      }
+      if (jobs.length === data.totalFound) return jobs;
+      if (!batch.length || jobs.length > data.totalFound) throw new Error('Incomplete SmartRecruiters listing.');
+      url = boardUrl(provider,board).replace('offset=0','offset='+jobs.length);
+      continue;
+    }
+    const batch = normalize(provider, board, data);
+    if (batch.some(j => !j.id || j.id === 'undefined' || j.id === 'null' || !j.title || !/^https:\/\//.test(j.url || ''))) throw new Error('Provider returned an invalid posting.');
     if (provider === 'Lever' && batch.length && batch.every(j => seen.has(j.id))) throw new Error('Board pagination repeated a page.');
     batch.forEach(j => seen.add(j.id)); jobs.push(...batch);
     if (provider === 'Greenhouse' && Number.isInteger(data.meta?.total) && data.meta.total !== jobs.length) throw new Error('Incomplete Greenhouse listing.');
