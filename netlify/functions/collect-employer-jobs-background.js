@@ -1,5 +1,6 @@
 const { schema, list, write, json } = require('./lib/airtable');
 const { fetchBoard, planCandidates } = require('./lib/boards');
+const pacing = require('./lib/workday-pacing');
 const MAX_BOARDS = 75, READ_BATCH = 3;
 const S = schema.sourceFields, L = schema.leadFields, R = schema.runFields;
 function createHandler(deps = {}) {
@@ -25,7 +26,8 @@ function createHandler(deps = {}) {
     receipt = (await save(schema.runs, [{ fields: { [R['Run Key']]: runKey, [R.Workflow]: 'employer-collector', [R['Started At']]: now, [R.Status]: 'Running' } }]))[0];
     const owners = await readList(schema.runs, { filterByFormula: `{Run Key}='${runKey}'` });
     if (owners.length !== 1 || owners[0].id !== receipt.id) throw new Error('Overlapping collector receipts; reconcile ownership before retrying.');
-    const boards = (await readList(schema.sources)).filter(r => r.fields[S.Enabled]);
+    const sources = await readList(schema.sources);
+    const boards = sources.filter(r => r.fields[S.Enabled]);
     const inbox = await readList(schema.leads, { 'fields[]': [L['Source Key']] }), keys = new Set(inbox.map(r => r.fields[L['Source Key']]));
     let read = 0, written = 0, failures = [], baselines = 0, completed = 0;
     // Parallelize only the independent public reads. Serialize inbox checks,
@@ -34,11 +36,40 @@ function createHandler(deps = {}) {
     const deadline = Date.now() + 12 * 60 * 1000;
     // Prioritize overdue feeds so a slow board cannot starve the rest.
     boards.sort((a,b) => (a.fields[S['Last Attempt']] || '').localeCompare(b.fields[S['Last Attempt']] || ''));
-    for (let i = 0; i < boards.length; i += READ_BATCH) {
+    const wd = r => r.fields[S.Provider] === 'Workday';
+    const other = boards.filter(r=>!wd(r)), workday = boards.filter(wd);
+    const trial = pacing.nextTrial(sources,S,+clock());
+    const batches = [];
+    for (let i=0; i<other.length; i+=READ_BATCH) batches.push(other.slice(i,i+READ_BATCH));
+    // Drain ordinary batches independently of provider-specific cooldowns.
+    for (const row of workday) batches.push([row]);
+    if (trial) batches.push([trial]);
+    const cooldown = r => pacing.state(r.fields[S['Last Error']]);
+    let blockedUntil = Math.max(0,...sources.filter(wd).map(r=>cooldown(r).provider));
+    let lastEnd = 0, clean = true;
+    const policy = {version:1, active:workday.length, attempted:0, deferred:0, trial:null};
+    const wait = deps.sleep || (ms=>new Promise(resolve=>setTimeout(resolve,ms)));
+    for (const batch of batches) {
       if (Date.now() > deadline) { failures.push("Runtime budget reached. Remaining boards were not checked."); break; }
-      const batch = boards.slice(i,i+READ_BATCH);
+      const first = batch[0], probing = first === trial;
+      if (wd(first)) {
+        const until = Math.max(blockedUntil,cooldown(first).board);
+        if (probing && (!clean || !workday.length || until > +clock())) continue;
+        if (until > +clock()) {
+          clean = false; policy.deferred++;
+          failures.push(first.fields[S.Company]+': Workday cooldown until '+new Date(until).toISOString());
+          continue;
+        }
+        const delay = lastEnd + 8000 - +clock();
+        if (delay > 0) await wait(delay);
+        if (probing) policy.trial = {source:first.id, result:'pending'};
+        else policy.attempted++;
+      }
       const results = await Promise.allSettled(batch.map(async ({id,fields:f}) => {
-        await save(schema.sources, [{id, fields:{[S['Last Attempt']]:clock().toISOString()}}], 'PATCH');
+        const attempt = {id, fields:{[S['Last Attempt']]:clock().toISOString()}};
+        if (probing) attempt.expectedFields = Object.fromEntries(
+          ['Enabled','Last Attempt','Last Error','Pilot Notes','Board','Provider'].map(k=>[S[k],f[S[k]]]));
+        await save(schema.sources, [attempt], 'PATCH');
         return readBoard(f[S.Provider],f[S.Board]);
       }));
       for (const [index,result] of results.entries()) {
@@ -46,6 +77,11 @@ function createHandler(deps = {}) {
         try {
           if (result.status === 'rejected') throw result.reason;
           const jobs = result.value;
+          if (probing) {
+            // A trial is diagnostic only. Leave the feed disabled and preserve all baselines.
+            policy.trial = {source:row.id, result:'parsed', jobs:jobs.length};
+            continue;
+          }
           read += jobs.length;
           const prior = f[S['Known Job IDs']] ? JSON.parse(f[S['Known Job IDs']]) : null;
           if (prior != null && (!Array.isArray(prior) || prior.some(x => typeof x !== 'string'))) throw new Error('Invalid stored baseline.');
@@ -64,10 +100,26 @@ function createHandler(deps = {}) {
           const sourceUpdate = { id: row.id, fields: { [S['Last Success']]: clock().toISOString(), [S['Last Error']]: '', [S['Jobs Seen']]: jobs.length, [S['Known Job IDs']]: snapshot } };
           await save(schema.sources, [sourceUpdate], 'PATCH');
           await verify(schema.sources, [sourceUpdate]); completed++;
-        } catch (err) { const message = `${f[S.Company]}: ${err.message}`; failures.push(message); await save(schema.sources, [{ id: row.id, fields: { [S['Last Error']]: err.message } }], 'PATCH'); }
+        } catch (err) {
+          if (wd(row)) clean = false;
+          let reason = err.message;
+          if (wd(row) && (err.status === 429 || err.retryAfter)) {
+            reason = pacing.backoff(err,f[S['Last Error']],+clock());
+            blockedUntil = pacing.state(reason).provider;
+          }
+          if (probing) policy.trial.result = 'failed';
+          failures.push(f[S.Company]+': '+reason);
+          if (err.statusCode !== 409) {
+            const update = {id:row.id,fields:{[S['Last Error']]:reason}};
+            await save(schema.sources,[update],'PATCH');
+            if (wd(row)) await verify(schema.sources,[update]);
+          }
+        } finally {
+          if (wd(row)) lastEnd = +clock();
+        }
       }
     }
-    const finished = { id: receipt.id, fields: { [R['Finished At']]: clock().toISOString(), [R.Status]: failures.length ? 'Partial' : 'Success', [R['Items Read']]: read, [R['Items Written']]: written, [R.Details]: JSON.stringify({ boards: boards.length, completed, baselines, failures, coordination: 'Read-before-write; not an atomic lock.', capacity: MAX_BOARDS, coverage: 'Direct employer feeds only. Workday sitemaps can be partial. SmartRecruiters covers US listings.' }) } };
+    const finished = { id: receipt.id, fields: { [R['Finished At']]: clock().toISOString(), [R.Status]: failures.length ? 'Partial' : 'Success', [R['Items Read']]: read, [R['Items Written']]: written, [R.Details]: JSON.stringify({ boards: boards.length, completed, baselines, failures, workday:policy, coordination: 'Read-before-write; not an atomic lock.', capacity: MAX_BOARDS, coverage: 'Direct employer feeds only. Workday sitemaps can be partial. SmartRecruiters covers US listings.' }) } };
     await save(schema.runs, [finished], 'PATCH'); await verify(schema.runs, [finished]);
     return json(200, { boards: boards.length, read, written, failures });
   } catch (err) {

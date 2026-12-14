@@ -65,7 +65,12 @@ async function fetchBoard(provider, board, fetcher = fetch) {
   const budget = AbortSignal.timeout(45000);
   for (let page = 0; page < 100; page++) {
     const response = await fetcher(url, { signal: AbortSignal.any([budget, AbortSignal.timeout(20000)]), redirect:'error', headers: { Accept: provider === 'Workday' ? 'application/xml' : 'application/json', 'User-Agent': 'Waypoint/2 (personal career research)' } });
-    if (!response.ok) throw new Error(`Board returned HTTP ${response.status}.`);
+    if (!response.ok) {
+      const error = new Error(`Board returned HTTP ${response.status}.`);
+      error.status = response.status;
+      error.retryAfter = response.headers?.get?.('retry-after');
+      throw error;
+    }
     if (provider === 'Workday') return workdayListings(board, await response.text());
     data = await response.json();
     if (provider === 'SmartRecruiters') {
