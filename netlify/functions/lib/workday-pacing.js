@@ -1,0 +1,39 @@
+// Durable backoff lives with the failed read, never in the successful snapshot.
+const hour = 3600000;
+function retryAt(header, now) {
+  const value = String(header ?? '').trim();
+  if (/^\d+$/.test(value)) return Math.min(8640000000000000, now + Number(value)*1000);
+  const date = Date.parse(value);
+  return Number.isFinite(date) ? date : 0;
+}
+function state(message) {
+  const match = /\[wd:(\d+):(\d+):(\d+)\]/.exec(message);
+  return match ? {strike:+match[1], board:+match[2], provider:+match[3]} :
+    {strike:/HTTP 429/.test(message) ? 1 : 0, board:0, provider:0};
+}
+function backoff(error, previous, now) {
+  const strike = Math.min(6, state(previous).strike+1);
+  const retry = retryAt(error.retryAfter,now);
+  const board = Math.max(retry, now + Math.min(24, 2**strike)*hour);
+  const provider = Math.max(retry, now + Math.min(6, 2**(strike-2))*hour);
+  return error.message+' [wd:'+strike+':'+board+':'+provider+']';
+}
+// Only explicitly enrolled, still paused, never-baselined feeds are eligible.
+// Each marker authorizes one attempt, and all trials share a six-hour gap.
+function nextTrial(rows, S, now) {
+  let last = 0;
+  const waiting = [];
+  for (const row of rows) {
+    const f = row.fields;
+    if (f[S.Provider] !== 'Workday') continue;
+    const m = /\[wd-trial:(\d{13})\]/.exec(f[S['Pilot Notes']]);
+    if (!m || now < +m[1]) continue;
+    const attempt = Date.parse(f[S['Last Attempt']]);
+    if (attempt >= +m[1]) last = Math.max(last,attempt);
+    else if (f[S.Enabled] === false && !f[S['Last Success']] && !f[S['Known Job IDs']] &&
+      /HTTP 429/.test(f[S['Last Error']]) && state(f[S['Last Error']]).board <= now &&
+      now-attempt >= 6*hour) waiting.push(row);
+  }
+  return now-last >= 6*hour ? waiting.sort((a,b)=>a.id.localeCompare(b.id))[0] : undefined;
+}
+module.exports = { state, backoff, nextTrial, retryAt };

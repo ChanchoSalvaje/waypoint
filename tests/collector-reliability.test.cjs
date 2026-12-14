@@ -4,7 +4,7 @@ const {schema,request}=require('../netlify/functions/lib/airtable');
 const M=require('../public/waypoint-model');
 const S=schema.sourceFields,L=schema.leadFields,R=schema.runFields;
 const job={id:'new',key:'gh:new',title:'Senior Program Manager',location:'Remote US',url:'https://example.com/job',apply:'https://example.com/job',text:'Synthetic JD',timestamp:null,timestampKind:'Not supplied'};
-function fixture({baseline='[]',failure=false,lostCreate=false,badReadback=false,running=false}={}) {
+function fixture({baseline='[]',failure=false,lostCreate=false,badReadback=false,running=false,reader,sleep}={}) {
  let now=new Date('2026-11-16T01:10:00Z'),sequence=0,leadCreates=0;
  const rows={ [schema.sources]:[{id:'recSource',fields:{[S.Company]:'Fixture',[S.Provider]:'Greenhouse',[S.Board]:'fixture',[S.Enabled]:true,...(baseline===null?{}:{[S['Known Job IDs']]:baseline})}}], [schema.leads]:[], [schema.runs]:running?[{id:'recRunning',fields:{[R.Workflow]:'employer-collector',[R.Status]:'Running',[R['Run Key']]:'older'}}]:[] };
  const list=async(table,params={})=>{
@@ -18,7 +18,7 @@ function fixture({baseline='[]',failure=false,lostCreate=false,badReadback=false
   const result=items.map(item=>{let row;if(method==='PATCH'){row=rows[table].find(r=>r.id===item.id);assert.ok(row);}else{row={id:'recFixture'+(++sequence),fields:{}};rows[table].push(row);if(table===schema.leads)leadCreates++;}Object.assign(row.fields,item.fields);return structuredClone(row);});
   if(lostCreate&&table===schema.leads&&method==='POST'){lostCreate=false;throw Error('Synthetic lost response after committed create');}return result;
  };
- const handler=createHandler({list,write,clock:()=>now,fetchBoard:async()=>{if(failure)throw Error('Synthetic provider failure');return [job];}});
+ const handler=createHandler({list,write,clock:()=>now,sleep,fetchBoard:reader || (async()=>{if(failure)throw Error('Synthetic provider failure');return [job];})});
  return {rows,handler,advance:()=>now=new Date(now.getTime()+3600000),leadCreates:()=>leadCreates};
 }
 const event={body:JSON.stringify({next_run:'2026-11-16T02:10:00Z'})};
@@ -88,4 +88,63 @@ test('US SmartRecruiters listings paginate and reject missing pages',async()=>{
   const jobs=await fetchBoard('SmartRecruiters','sample',page(false));
   assert.deepEqual(jobs.map(j=>j.key),['sr:1','sr:2']);
   await assert.rejects(fetchBoard('SmartRecruiters','sample',page(true)),/Incomplete/);
+});
+
+const pace = require('../netlify/functions/lib/workday-pacing');
+test('Workday rate limit captures Retry-After and backs off across receipts',async()=>{
+  const {fetchBoard}=require('../netlify/functions/lib/boards');
+  const now=Date.parse('2026-11-16T01:10:00Z');
+  const retry='Mon, 16 Nov 2026 09:10:00 GMT';
+  await assert.rejects(fetchBoard('Workday','example.wd5:Careers',async()=>new Response('',{status:429,headers:{'Retry-After':retry}})),err=>{
+    const state=pace.state(pace.backoff(err,'',now));
+    assert.equal(state.provider,Date.parse(retry));
+    assert.equal(state.board,Date.parse(retry));
+    return err.status===429;
+  });
+  assert.equal(pace.retryAt('10800',now),now+10800000);
+  const one=pace.backoff(Error('HTTP 429'),'',now);
+  assert.equal(pace.state(one).board,now+7200000);
+  assert.equal(pace.state(pace.backoff(Error('HTTP 429'),one,now)).board,now+14400000);
+});
+function pacedFixture(reader) {
+  const waits=[];
+  const f=fixture({reader,sleep:async ms=>waits.push(ms),baseline:null});
+  const sources=f.rows[schema.sources];
+  const board=(id,enabled)=>({id,fields:{[S.Company]:id,[S.Board]:id,[S.Provider]:'Workday',[S.Enabled]:enabled,
+    ...(enabled?{[S['Known Job IDs']]:'["old"]'}:{[S['Last Error']]:'HTTP 429',[S['Last Attempt']]:'2026-11-15T12:00:00Z',
+      [S['Pilot Notes']]:'[wd-trial:'+Date.parse('2026-11-16T01:00:00Z')+']'})}});
+  sources.push(board('A',true),board('B',true),board('C',false),board('D',false));
+  return {...f,sources,waits};
+}
+test('stop Workday on 429, preserve last good snapshot, defer, then recover without replay',async()=>{
+  const calls=[];
+  const f=pacedFixture(async(provider,id)=>{
+    calls.push(id);
+    if(id==='A' && calls.length===2) throw Object.assign(Error('HTTP 429'),{status:429,retryAfter:'5400'});
+    return [job];
+  });
+  await f.handler(event);
+  assert.deepEqual(calls,['fixture','A']);
+  assert.equal(f.sources[1].fields[S['Known Job IDs']],'["old"]');
+  assert.equal(f.rows[schema.runs][0].fields[R.Status],'Partial');
+  f.advance(); await f.handler(event);
+  assert.deepEqual(calls,['fixture','A','fixture']);
+  f.advance(); await f.handler(event);
+  assert.deepEqual(calls.slice(-4),['fixture','B','A','C']);
+  assert.equal(f.sources[1].fields[S['Last Error']],'');
+  assert.equal(f.leadCreates(),1);
+  assert.deepEqual(f.waits,[8000,8000]);
+  assert.equal(f.sources[3].fields[S.Enabled],false);
+  assert.equal(f.sources[3].fields[S['Known Job IDs']],undefined);
+  assert.equal(JSON.parse(f.rows[schema.runs][2].fields[R.Details]).workday.trial.result,'parsed');
+  f.advance();await f.handler(event);
+  assert.equal(calls.includes('D'),false);
+  assert.equal(f.leadCreates(),1);
+});
+test('disabled sources without consent or with an earlier baseline are never probed',async()=>{
+  const f=pacedFixture(async()=>[]);
+  delete f.sources[3].fields[S['Pilot Notes']];
+  f.sources[4].fields[S['Known Job IDs']]='["original"]';
+  await f.handler(event);
+  assert.equal(JSON.parse(f.rows[schema.runs][0].fields[R.Details]).workday.trial,null);
 });
