@@ -148,3 +148,16 @@ test('disabled sources without consent or with an earlier baseline are never pro
   await f.handler(event);
   assert.equal(JSON.parse(f.rows[schema.runs][0].fields[R.Details]).workday.trial,null);
 });
+test('Workday rotating sitemap preserves older IDs and caps storage',()=>{
+  assert.deepEqual(pace.recentIds(['B','C'],['A','B']),['B','C','A']);
+  assert.deepEqual(pace.recentIds(['B'],['A','C'],9),['B','A']);
+  assert.throws(()=>pace.recentIds(['long'],[],3),/limit/);
+  assert.deepEqual(pace.recentIds(['new'],null),['new']);
+});
+test('repeat throttles slow recovery without relaxing Retry-After',()=>{
+  const rows=[{fields:{[S['Last Error']]:'HTTP 429 [wd:4:123:456]'}}];
+  assert.equal(pace.recoveryGap(rows,S),30000);
+  assert.equal(pace.recoveryGap([],S),8000);
+  const now=Date.now();
+  assert.ok(pace.state(pace.backoff({message:'429',retryAfter:'172800'},'',now)).provider>=now+172800000);
+});

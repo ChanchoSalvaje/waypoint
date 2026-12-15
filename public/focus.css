@@ -114,3 +114,15 @@ body:not([data-view="today"]) .read-status {grid-column:1;max-width:none}
  body:not([data-view="today"]) .intro::after {min-height:70px;grid-row:1;background-position:85% center}
  body:not([data-view="today"]) .read-status {grid-column:1/-1}
 }
+.move{background:#eff6ed;color:#204d40;padding:10px 12px;border-left:3px solid #248060;border-radius:4px;line-height:1.5;font-size:14px;margin:10px 0;overflow-wrap:anywhere}
+.move b{display:block;font-size:13px}
+.feed-filters select{max-width:100%}
+#view-results,.report-scroll,.workspace.full-width .primary{min-width:0;max-width:100%}
+.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:12px;margin:24px 0}
+.metrics div{padding:16px;background:var(--surface);border:1px solid var(--line);border-radius:9px;font-size:13px}
+.metrics b{display:block;font-size:28px;color:var(--green);margin-bottom:4px}
+.report-scroll{overflow:auto;margin:20px 0}
+.report-scroll table{width:100%;border-collapse:collapse;background:var(--surface);font-variant-numeric:tabular-nums}
+.report-scroll th,.report-scroll td{padding:14px 12px;border-bottom:1px solid var(--line);white-space:nowrap;text-align:right}
+.report-scroll th:first-child{text-align:left}
+.report-scroll thead{background:var(--green);color:white;font-size:13px}

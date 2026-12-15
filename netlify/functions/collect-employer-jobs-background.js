@@ -47,7 +47,8 @@ function createHandler(deps = {}) {
     const cooldown = r => pacing.state(r.fields[S['Last Error']]);
     let blockedUntil = Math.max(0,...sources.filter(wd).map(r=>cooldown(r).provider));
     let lastEnd = 0, clean = true;
-    const policy = {version:1, active:workday.length, attempted:0, deferred:0, trial:null};
+    const gap=pacing.recoveryGap(workday,S);
+    const policy = {version:2, gapMs:gap, limitedWindows:[], active:workday.length, attempted:0, deferred:0, trial:null};
     const wait = deps.sleep || (ms=>new Promise(resolve=>setTimeout(resolve,ms)));
     for (const batch of batches) {
       if (Date.now() > deadline) { failures.push("Runtime budget reached. Remaining boards were not checked."); break; }
@@ -60,7 +61,7 @@ function createHandler(deps = {}) {
           failures.push(first.fields[S.Company]+': Workday cooldown until '+new Date(until).toISOString());
           continue;
         }
-        const delay = lastEnd + 8000 - +clock();
+        const delay = lastEnd + gap - +clock();
         if (delay > 0) await wait(delay);
         if (probing) policy.trial = {source:first.id, result:'pending'};
         else policy.attempted++;
@@ -95,7 +96,9 @@ function createHandler(deps = {}) {
             await verify(schema.leads, saved.map((r,i)=>({id:r.id,fields:entries[i].fields})));
           }
           candidates.forEach(j => keys.add(j.key)); written += entries.length;
-          const snapshot = JSON.stringify(jobs.map(j => j.id));
+          const ids = jobs.map(j=>j.id);
+          const snapshot = JSON.stringify(wd(row) ? pacing.recentIds(ids,prior) : ids);
+          if(wd(row) && jobs.length===100) policy.limitedWindows.push(row.id);
           if (snapshot.length > 95000) throw new Error('Board baseline exceeds storage limit; split coverage before enabling.');
           const sourceUpdate = { id: row.id, fields: { [S['Last Success']]: clock().toISOString(), [S['Last Error']]: '', [S['Jobs Seen']]: jobs.length, [S['Known Job IDs']]: snapshot } };
           await save(schema.sources, [sourceUpdate], 'PATCH');
