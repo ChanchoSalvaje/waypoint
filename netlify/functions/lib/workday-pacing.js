@@ -37,3 +37,27 @@ function nextTrial(rows, S, now) {
   return now-last >= 6*hour ? waiting.sort((a,b)=>a.id.localeCompare(b.id))[0] : undefined;
 }
 module.exports = { state, backoff, nextTrial, retryAt };
+
+// A sitemap can be a moving window. Keep a bounded, most-recent-first memory
+// of prior IDs, including nonmatches. The inbox key still guards older keepers.
+function recentIds(current, previous=[], limit=95000) {
+  const seen=new Set(current);
+  const ids=[...seen];
+  let size=JSON.stringify(ids).length;
+  if(size>limit)throw Error('Board baseline exceeds storage limit; preserve previous snapshot.');
+  for(const id of previous||[]){
+    if(seen.has(id))continue;
+    size+=JSON.stringify(id).length+1;
+    if(size>limit)break;
+    seen.add(id);
+    ids.push(id);
+  }
+  return ids;
+}
+// After a repeated rate limit, give recovering feeds additional breathing room.
+// The provider and per-board cooldowns remain absolute lower bounds.
+function recoveryGap(rows, S) {
+  return rows.some(r=>state(r.fields[S['Last Error']]).strike>=2) ? 30000 : 8000;
+}
+module.exports.recentIds=recentIds;
+module.exports.recoveryGap=recoveryGap;

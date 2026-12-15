@@ -22,6 +22,7 @@ async function readFeeds(){
 }
 async function load(){
  if ($('refresh').disabled) return;
+ if(document.body.dataset.view==='results'&&lastRefresh)loadReport();
  $('refresh').disabled=true;$('load-error').hidden=true;$('data-status').textContent='Refreshing…';
  const results=await readFeeds();
  backupStatus=await fetch('/.netlify/functions/backup-status',{cache:'no-store'}).then(r=>r.json()).catch(()=>({state:'unavailable'}));
@@ -42,10 +43,14 @@ function fitBadge(item) {
  const basis={JD:'Job description',Title:'Title only'}[item.fitBasis] || 'Basis unrecorded';
  return `<span class="fit-score level-${score}"><b>Fit ${score}/5</b><span>${basis}</span></span>`;
 }
+const S=window.SearchSupport;
+const contactPath=j=>S.contact(j,M.localDate());
+const move=j=>S.priority(j,M.localDate());
+function screened(j){return move(j).choice==='Pass'&&!j.pursue&&!j.suggestedUpdate;}
 function card(j){const state=M.research(j),fresh=M.freshness(j);
- return `<article class="job-card ${selected===j.id?'selected':''}"><div class="job-top"><div class="company"><span class="avatar" aria-hidden="true">${esc(j.company.charAt(0))}</span>${esc(j.company)}</div>${fitBadge(j)}</div><h3>${esc(j.role)}</h3><div class="meta"><span>${esc(j.comp||'Pay needs checking')}</span><span>${esc(j.workMode||'Location needs checking')}</span></div><p class="brief-preview">${esc(short(j.decisionBrief||j.fitRead||'A decision brief is queued. The existing score has not yet been checked against the full job description.'))}</p><div class="tagline">${j.recommendation?'<span class="tag partial">'+esc(j.recommendation)+'</span>':''}<span class="tag ${state==='Ready'?'ready':state==='Partial'||state==='Blocked'?'partial':''}">${esc(state==='Existing research'?'Existing research · date varies':'Research: '+state.toLowerCase())}</span><span class="tag ${fresh.kind}">${esc(fresh.label)}</span>${M.urgent(j)?'<span class="tag urgent">Needs attention</span>':''}<span class="tag">${esc(j.stage||'Stage unknown')}</span></div><div class="card-actions"><button class="primary-btn" data-review="${j.id}">Review brief →</button><button class="quiet" data-pursue="${j.id}" ${preview?'disabled':''}>${j.pursue?'Pursuing ✓':'Pursue'}</button><button class="text-btn" data-close="${j.id}" ${preview?'disabled':''}>Close</button></div></article>`;
+ return `<article class="job-card ${selected===j.id?'selected':''}"><div class="job-top"><div class="company"><span class="avatar" aria-hidden="true">${esc(j.company.charAt(0))}</span>${esc(j.company)}</div>${fitBadge(j)}</div><h3>${esc(j.role)}</h3><div class="meta"><span>${esc(j.comp||'Pay needs checking')}</span><span>${esc(j.workMode||'Location needs checking')}</span></div>${move(j).choice?'<div class="move"><b>'+esc(move(j).choice)+'</b> '+esc(move(j).detail||'Review the brief')+'</div>':''}<p class="brief-preview">${esc(short(j.decisionBrief||j.fitRead||'A decision brief is queued. The existing score has not yet been checked against the full job description.'))}</p><div class="tagline">${j.recommendation?'<span class="tag partial">'+esc(j.recommendation)+'</span>':''}<span class="tag ${state==='Ready'?'ready':state==='Partial'||state==='Blocked'?'partial':''}">${esc(state==='Existing research'?'Existing research · date varies':'Research: '+state.toLowerCase())}</span><span class="tag ${fresh.kind}">${esc(fresh.label)}</span>${M.urgent(j)?'<span class="tag urgent">Needs attention</span>':''}<span class="tag">${esc(j.stage||'Stage unknown')}</span></div><div class="card-actions"><button class="text-btn" data-review="${j.id}" data-section="contacts">${esc(contactPath(j).choice)} →</button><button class="primary-btn" data-review="${j.id}">Review brief →</button><button class="quiet" data-pursue="${j.id}" ${preview?'disabled':''}>${j.pursue?'Pursuing ✓':'Pursue'}</button><button class="text-btn" data-close="${j.id}" ${preview?'disabled':''}>Close</button></div></article>`;
 }
-function render(){const active=jobs.filter(j=>M.opportunityMatches(j,'active')),decide=active.filter(j=>M.opportunityMatches(j,'decide')),research=decide.filter(j=>M.research(j)==='Ready'),replies=active.filter(j=>j.suggestedUpdate),applied=active.filter(j=>M.opportunityMatches(j,'applied'));
+function render(){const active=jobs.filter(j=>M.opportunityMatches(j,'active')&&!screened(j)),decide=active.filter(j=>M.opportunityMatches(j,'decide')),research=decide.filter(j=>M.research(j)==='Ready'),replies=active.filter(j=>j.suggestedUpdate),applied=active.filter(j=>M.opportunityMatches(j,'applied'));
  $('stats').innerHTML=[[decide.length,'awaiting a decision'],[research.length,'decision briefs ready'],[replies.length,'reply updates to review'],[applied.length,'applications in motion']].map(([n,s])=>`<div class="stat"><b>${n}</b><span>${s}</span></div>`).join('');
  const applications = active.filter(job => M.opportunityMatches(job,'applied'));
  const priority = M.shortlist(applications).find(job => M.urgent(job) || ['Interviewing','Screening','Offer'].includes(job.stage));
@@ -84,7 +89,7 @@ function renderPicks(saved) {
  }
  const tracked=new Map(saved.map(job=>[job.id,job]));
  const leads=new Map((posts||[]).filter(p=>p.kind==='lead' && p.state==='New' && p.decision!=='Close').map(p=>[p.sourceKey,p]));
- const choices=picks===undefined ? M.opportunityRows(saved.filter(j=>M.research(j)==='Ready' && j.recommendation!=='Low priority'),{view:'decide',query:'',sort:'priority'}).slice(0,2).map(job=>({key:job.id,why:short(job.decisionBrief||job.fitRead,260)})) : picks;
+ const choices=picks===undefined ? M.opportunityRows(saved.filter(j=>!j.pursue && move(j).choice!=='Pass' && M.research(j)==='Ready' && j.recommendation!=='Low priority'),{view:'decide',query:'',sort:'priority'}).slice(0,2).map(job=>({key:job.id,why:short(job.decisionBrief||job.fitRead,260)})) : picks;
  const rows=choices.filter(p=>p && (tracked.has(p.key)||leads.has(p.key))).slice(0,2);
  $('today-cards').innerHTML=rows.map(p=>{
   const job=tracked.get(p.key),item=job||leads.get(p.key);
@@ -93,7 +98,15 @@ function renderPicks(saved) {
  }).join('')||(postsError?'<p class="error">Recent leads could not refresh. Use Refresh to retry.</p>':'<p class="empty">No current picks ready for a decision.</p>');
 }
 function renderOpportunities(){
- const rows=M.opportunityRows(jobs,{view:$('stage-filter').value,query:$('search').value,sort:$('opportunity-sort').value});
+ const route=$('contact-filter').value;
+ const action=$('move-filter').value;
+ const eligible=jobs.filter(j=>(action?move(j).choice===action:!screened(j))&&(!route||contactPath(j).named===(route==='named')));
+ const rows=M.opportunityRows(eligible,{view:$('stage-filter').value,query:$('search').value,sort:$('opportunity-sort').value});
+ if($('opportunity-sort').value==='priority'){
+   const today=M.localDate();
+   const rank=j=>M.urgent(j)?10:M.opportunityMatches(j,'applied')||j.stage==='Ready to apply'?5:S.order(j,today);
+   rows.sort((a,b)=>rank(b)-rank(a));
+ }
  $('opportunity-count').textContent=quantity(rows.length,'opportunity','opportunities');
  $('opportunity-cards').innerHTML=rows.length?rows.map(card).join(''):'<p class="empty">No opportunities match this category and search.</p>';
 }
@@ -149,9 +162,33 @@ const views={
  'new-posts':['New posts','New leads and active opportunities, newest first.'],
  opportunities:['Find the work that fits.','Your active pipeline, with evidence and open questions together.'],
  signals:['Get there before the posting.','Business changes that may open a useful conversation.'],
+ results:['From application to interview','Recorded milestones for applications, including closed roles.'],
  system:['Know what is working.','Actual run receipts and source coverage, including the gaps.'],
 };
+let report=null, requestNumber=0;
+function drawReport(){
+ if(!report)return;
+ const t=report.total, pct=x=>x.applications?(x.interviews*100/x.applications).toFixed(1)+'%':'—';
+ const rows=report.groups[$('breakdown').value];
+ $('funnel').innerHTML=`<div class="metrics">${[[t.applications,'Applied'],[t.screenOrFurther,'Screen or later'],[t.interviews,'Interview or later'],[pct(t),'Interview rate'],[t.offers,'Offers']].map(([v,k])=>`<div><b>${v}</b>${k}</div>`).join('')}</div>
+ <p class="section-note">${esc(report.begin||'All dates')} through ${esc(report.today)} · ${t.active} still active. ${report.undated} application records with missing or invalid dates excluded across all periods.</p>
+ <div class="report-scroll"><table><thead><tr><th scope="col">Group</th><th>Applied</th><th>Screen+</th><th>Interview+</th><th>Rate</th><th>Offers</th></tr></thead><tbody>${rows.map(r=>`<tr><th scope="row">${esc(r.key)}</th><td>${r.applications}</td><td>${r.screenOrFurther}</td><td>${r.interviews}</td><td>${pct(r)}</td><td>${r.offers}</td></tr>`).join('')}</tbody></table></div>
+ <p class="inline-notice">Rate = applications reaching interview or later divided by dated applications. A screen alone does not count as an interview. Active applications can still advance. Proposed email updates are excluded. Small groups are descriptive only.</p>`;
+}
+async function loadReport(){
+ const token=++requestNumber;
+ report=null;
+ $('funnel').textContent='Checking application history…';
+ try{
+   const data=await get('/.netlify/functions/conversions?days='+$('cohort').value);
+   if(token!==requestNumber)return;
+   report=data;drawReport();
+ }catch{if(token===requestNumber)$('funnel').textContent='Could not verify application history. Refresh to try again.';}
+}
+$('cohort').addEventListener('change',loadReport);
+$('breakdown').addEventListener('change',drawReport);
 function showView(name){
+ if(name==='results')loadReport();
  document.body.dataset.view=name;
  document.querySelectorAll('.view').forEach(el=>el.hidden=el.id!=='view-'+name);
  document.querySelectorAll('[data-view]').forEach(el=>{
@@ -174,9 +211,9 @@ function showHashView(){
 }
 function review(id,section='brief'){selected=id;detailTab=section;showHashView();render();$('detail').scrollIntoView({block:'nearest'});}
 function renderDetail(){const j=jobs.find(j=>j.id===selected);if(!j)return;const basis=j.fitBasis==='JD'?'Full job description reviewed':j.fitBasis==='Title'?'Provisional title score':'Score basis not recorded';const tabs=['brief','prep','contacts','history'];let body='';
- if(detailTab==='brief')body=`<h3>Decision brief</h3>${j.decisionBrief?prose(j.decisionBrief):'<div class="info-box">No new decision brief yet. Existing research below may have unresolved source or date checks.</div>'}${!j.decisionBrief&&j.fitRead?'<h3>Existing fit read</h3>'+prose(j.fitRead):''}${j.prep?.edge?'<h3>Role &amp; watch-outs</h3>'+prose(j.prep.edge):''}${j.prep?.background?'<details><summary>Company background</summary>'+prose(j.prep.background)+'</details>':''}<h3>Verification</h3><div class="info-box">${esc(basis)}<br>${j.lastVerifiedAt?'Employer content read: '+esc(j.lastVerifiedAt):'Employer content read: not recorded'}<br>${j.employerPostedAt?'Employer publication date: '+esc(j.employerPostedAt):'Employer publication date: unknown'}${j.closeDate?'<br>Application deadline: '+esc(j.closeDate):''}</div>${j.nextAction?'<h3>Next action</h3>'+prose(j.nextAction):''}${j.suggestedUpdate?'<h3>Employer reply · proposed update</h3>'+prose(j.suggestedUpdate):''}<div class="detail-links">${link(j.applyLink,'Open employer application','primary-btn')}${link(j.link,'Discovery source','quiet')}</div><p class="inline-notice">Opening the employer link does not submit an application.</p>`;
+ if(detailTab==='brief')body=`${move(j).choice?'<div class="move"><b>'+esc(move(j).choice)+'</b> '+esc(move(j).detail||'')+'</div>':''}<h3>Decision brief</h3>${j.decisionBrief?prose(j.decisionBrief):'<div class="info-box">No new decision brief yet. Existing research below may have unresolved source or date checks.</div>'}${!j.decisionBrief&&j.fitRead?'<h3>Existing fit read</h3>'+prose(j.fitRead):''}${j.prep?.edge?'<h3>Role &amp; watch-outs</h3>'+prose(j.prep.edge):''}${j.prep?.background?'<details><summary>Company background</summary>'+prose(j.prep.background)+'</details>':''}<h3>Verification</h3><div class="info-box">${esc(basis)}<br>${j.lastVerifiedAt?'Employer content read: '+esc(j.lastVerifiedAt):'Employer content read: not recorded'}<br>${j.employerPostedAt?'Employer publication date: '+esc(j.employerPostedAt):'Employer publication date: unknown'}${j.closeDate?'<br>Application deadline: '+esc(j.closeDate):''}</div>${j.nextAction?'<h3>Next action</h3>'+prose(j.nextAction):''}${j.suggestedUpdate?'<h3>Employer reply · proposed update</h3>'+prose(j.suggestedUpdate):''}<div class="detail-links">${link(j.applyLink,'Open employer application','primary-btn')}${link(j.link,'Discovery source','quiet')}</div><p class="inline-notice">Opening the employer link does not submit an application.</p>`;
  if(detailTab==='prep')body=`<h3>Likely questions and your examples</h3>${j.prep?.likely?prose(j.prep.likely):'<p class="inline-notice">Interview preparation has not been recorded for this opportunity.</p>'}<h3>Questions to ask</h3>${j.prep?.questions?prose(j.prep.questions):'<p class="inline-notice">No interview questions have been recorded yet.</p>'}`;
- if(detailTab==='contacts')body=`<h3>A human path in</h3>${prose(j.contactResearch||j.contactReferral||'Contact research is queued. We will look for a named recruiter, a source-backed likely manager, and a genuine referral path. An executive title alone does not establish hiring responsibility.')}<div class="detail-links">${link('https://hunter.io/email-finder','Find a work email in Hunter','quiet')}</div><p class="inline-notice">Use a verified company domain and a named person. A guessed or accept-all address remains uncertain.</p>${ops?.hunterConfigured?'<form id="hunter-form" class="hunter-form"><label>Company domain<input name="domain" placeholder="company.com" required></label><label>First name<input name="firstName" required></label><label>Last name<input name="lastName" required></label><button class="quiet" type="submit">Look up in Hunter (uses account credits)</button></form><div id="hunter-result"></div>':''}<h3>Outreach package</h3>${j.outreach?prose(j.outreach):'<p class="inline-notice">A short personal note and tailored application materials can be prepared once the role and recipient are verified. Nothing is sent automatically.</p>'}`;
+ if(detailTab==='contacts')body=`<h3>${esc(contactPath(j).choice)}</h3><p class="inline-notice">Check prior replies and referrals before writing. Confirm the recipient and professional address separately.</p>${prose(j.contactResearch||j.contactReferral||'Contact research is queued. We will look for a named recruiter, a source-backed likely manager, and a genuine referral path. An executive title alone does not establish hiring responsibility.')}<div class="detail-links">${link('https://hunter.io/email-finder','Find a work email in Hunter','quiet')}</div><p class="inline-notice">Use a verified company domain and a named person. A guessed or accept-all address remains uncertain.</p>${ops?.hunterConfigured?'<form id="hunter-form" class="hunter-form"><label>Company domain<input name="domain" placeholder="company.com" required></label><label>First name<input name="firstName" required></label><label>Last name<input name="lastName" required></label><button class="quiet" type="submit">Look up in Hunter (uses account credits)</button></form><div id="hunter-result"></div>':''}<h3>Outreach package</h3>${j.outreach?prose(j.outreach):'<p class="inline-notice">A short personal note and tailored application materials can be prepared once the role and recipient are verified. Nothing is sent automatically.</p>'}`;
  if(detailTab==='history')body=`<h3>Next action</h3>${prose(j.nextAction||'No next action recorded.')}<h3>Activity &amp; source history</h3>${prose(j.notes||'No activity recorded.')}`;
  $('detail').innerHTML=`<div class="detail-head"><button class="panel-dismiss" aria-label="Close details" data-dismiss-detail>×</button><div class="company">${esc(j.company)}<span class="stage-label">${esc(j.stage)}</span>${fitBadge(j)}</div><h2>${esc(j.role)}</h2><div class="meta"><span>${esc(j.comp||'Compensation needs checking')}</span><span>${esc(j.workMode)}</span></div></div><div class="detail-tabs" role="tablist" aria-label="Opportunity sections">${tabs.map(t=>`<button role="tab" aria-selected="${t===detailTab}" class="${t===detailTab?'active':''}" data-detail-tab="${t}">${{brief:'Role brief',prep:'Interview prep',contacts:'Contact path',history:'History'}[t]}</button>`).join('')}</div><div class="detail-body">${body}</div><div class="detail-controls"><button class="primary-btn" data-pursue="${j.id}" ${preview?'disabled':''}>${j.pursue?'Pursuing ✓':'Pursue this role'}</button><button class="quiet" data-close="${j.id}" ${preview?'disabled':''}>Close</button>${link('/classic.html','Full tools','quiet')}</div>`;
 }
@@ -199,6 +236,8 @@ async function update(id,body){if(preview)return;document.body.classList.add('bu
 document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.leadId){saveLeadDecision(b.dataset.leadId,b.dataset.decision);return;}if(b.dataset.view)location.hash=b.dataset.view;if(b.dataset.openOpportunity){location.hash='opportunities';showView('opportunities');review(b.dataset.openOpportunity);}if(b.dataset.review)review(b.dataset.review,b.dataset.section);if(b.hasAttribute('data-dismiss-detail')){selected=null;showHashView();}if(b.dataset.detailTab){detailTab=b.dataset.detailTab;renderDetail();}if(b.dataset.pursue){const j=jobs.find(j=>j.id===b.dataset.pursue);if(j)update(j.id,{pursue:!j.pursue});}if(b.dataset.close){closing=b.dataset.close;$('close-reason').value='';$('close-dialog').showModal();}});
 document.addEventListener('submit',async e=>{if(e.target.id!=='hunter-form')return;e.preventDefault();const form=e.target,values=Object.fromEntries(new FormData(form));form.querySelector('button').disabled=true;try{const r=await fetch('/.netlify/functions/hunter-contact',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(values)});const d=await r.json();if(!r.ok)throw new Error(d.error);$('hunter-result').innerHTML=prose(d.found?`${d.email}\nVerification: ${d.status}\nProvenance: ${d.provenance}\nChecked: ${d.checkedAt}\n${d.caution}\n${d.sources.map(s=>s.uri).join('\n')}`:'No address found.');}catch(err){$('hunter-result').textContent=err.message;}finally{form.querySelector('button').disabled=false;}});
 $('close-form').addEventListener('submit',e=>{e.preventDefault();const reason=$('close-reason').value;if(reason){$('close-dialog').close();update(closing,{closeReason:reason});}});$('cancel-close').addEventListener('click',()=>$('close-dialog').close());$('refresh').addEventListener('click',load);$('search').addEventListener('input',renderOpportunities);$('stage-filter').addEventListener('change',renderOpportunities);
+$('move-filter').addEventListener('change',renderOpportunities);
+$('contact-filter').addEventListener('change',renderOpportunities);
 $('opportunity-sort').addEventListener('change',renderOpportunities);
 $('post-history').addEventListener('change',renderNewPosts);
 $('post-window').addEventListener('change',renderNewPosts);
