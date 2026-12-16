@@ -33,6 +33,15 @@ test('date filters preserve Arizona calendar dates and never substitute import t
  assert.equal(evaluate(lead,{fields:{},createdTime:null},table),null);
  assert.equal(evaluate(lead,{fields:{},createdTime:'2026-11-19T18:00:00Z'},table),false);
 });
+test('malformed record dates stay unknown without hiding other recent posts',()=>{
+ const recent=parseFilter("NOT(IS_BEFORE({First Seen At},DATETIME_PARSE('2026-11-20T07:00:00Z')))");
+ const invalid='2026-11-23TT19:00:00Z', valid='2026-11-23T19:00:00Z';
+ assert.deepEqual([invalid,valid].filter(seen=>evaluate(recent,row(1,{[F.seen]:seen}),table)),[valid]);
+ const queue=parseFilter("OR({Stage}='New',NOT(IS_BEFORE({First Seen At},DATETIME_PARSE('2026-11-20T07:00:00Z'))))");
+ assert.equal(evaluate(queue,row(1,{[F.seen]:invalid,[F.stage]:'New'}),table),true);
+ const invalidCutoff=parseFilter("IS_BEFORE({First Seen At},DATETIME_PARSE('invalid'))");
+ assert.throws(()=>evaluate(invalidCutoff,row(1,{[F.seen]:valid}),table),/Invalid tracker date cutoff/);
+});
 test('tracker expressions reject executable syntax, unknown functions, and unrecognized fields',()=>{
  for(const source of ["eval('x')","RUN('x')","{Stage}='Saved';process.exit()","AND({Stage}='Saved'"])
   assert.throws(()=>parseFilter(source));

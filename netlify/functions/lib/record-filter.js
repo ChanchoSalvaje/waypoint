@@ -76,8 +76,9 @@ function evaluate(node, record, table) {
       const first = get(0), second = get(1);
       if (!first || !second) return null;
       const a = Date.parse(first), b = Date.parse(second);
-      if (!Number.isFinite(a) || !Number.isFinite(b)) throw new Error('Invalid tracker date.');
-      return a < b;
+      if (!Number.isFinite(b)) throw new Error('Invalid tracker date cutoff.');
+      // A malformed record date cannot establish that the record is in range.
+      return Number.isFinite(a) ? a < b : null;
     }
     default: throw new Error('Unsupported tracker filter.');
   }
