@@ -210,12 +210,57 @@ function showHashView(){
  showView(Object.hasOwn(views,name)?name:'today');
 }
 function review(id,section='brief'){selected=id;detailTab=section;showHashView();render();$('detail').scrollIntoView({block:'nearest'});}
+function renderProof(x){
+ if(!x)return '';
+ return `<div class="proof"><b>${esc(x.employer)} · ${esc(x.skill)}</b>
+ <p>${esc(x.contribution)}</p><p>${esc(x.outcome)} ${esc(x.basis)}</p>
+ <p><strong>Keep in mind</strong> · ${esc(x.boundary)}</p>
+ <small>${esc(x.role)} · ${esc(x.period)} · Profile ${esc(x.source)}</small></div>`;
+}
+function renderReview(r){
+ if(!r)return '<p class="inline-notice">No current evidence map for this role. Browse verified examples below.</p>';
+ const a=r.review;
+ const source=/^https:\/\//i.test(a.source)?link(a.source,'Employer posting','quiet'):'';
+ return `<small>Interview assessment · ${esc(r.date)}</small>
+ <h3>What to lead with</h3><p>${esc(a.case)}</p>
+ <h3>What they may question</h3><p>${esc(a.objection)}</p>
+ <div class="info-box"><b>Rehearse this</b><p>${esc(a.practice)}</p><b>Ask the team</b><p>${esc(a.ask)}</p></div>
+ <h3>Requirements and evidence</h3>${r.needs.map(n=>`<details class="proof-row"><summary>${esc(n.need)}<br><small>${esc([n.priority,n.support,n.key].filter(Boolean).join(' · '))}</small></summary>
+ ${renderProof(n.example)}<p>${esc(n.objection)}</p><strong>${esc(n.question)}</strong><p><small>${esc(n.locator)}</small></p></details>`).join('')}
+ <p>${esc(a.terms)}</p><p><small>${esc(a.sourceNote)}</small></p>${source}`;
+}
+async function loadRehearsal(id,host){
+ if(!host||preview)return;
+ const path='/.netlify/functions/rehearsal?id='+encodeURIComponent(id);
+ const fallback='<p class="inline-notice">Evidence needs verification. Use the current profile before relying on older notes.</p>';
+ try{
+  const d=await get(path);
+  if(!host.isConnected)return;
+  if(!d.available){host.innerHTML=fallback;return;}
+  host.innerHTML=renderReview(d.role)+`<h3>Evidence bank</h3>
+  <label>Choose an example<select aria-label="Evidence bank"><option value="">Browse verified examples</option>
+  ${(d.bank||[]).map(x=>`<option value="${esc(x.key)}">${esc(x.key)} · ${esc(x.skill)}</option>`).join('')}</select></label>
+  <div class="chosen-proof" aria-live="polite"></div>
+  <p class="inline-notice">Private practice only · Profile ${esc(d.profile)} checked ${esc(d.verified)}. Confirm the current source before drafting.</p>`;
+  const select=host.querySelector('select'),box=host.querySelector('.chosen-proof');
+  select.onchange=async()=>{
+   const k=select.value;
+   box.textContent=k?'Loading example…':'';
+   if(!k)return;
+   try{
+    const x=(await get(path+'&pick='+encodeURIComponent(k))).example;
+    if(k===select.value)box.innerHTML=x?renderProof(x)+'<p>'+esc(x.transfer)+'</p><strong>'+esc(x.question)+'</strong>':fallback;
+   }catch{if(k===select.value)box.innerHTML=fallback;}
+  };
+ }catch{host.innerHTML=fallback;}
+}
 function renderDetail(){const j=jobs.find(j=>j.id===selected);if(!j)return;const basis=j.fitBasis==='JD'?'Full job description reviewed':j.fitBasis==='Title'?'Provisional title score':'Score basis not recorded';const tabs=['brief','prep','contacts','history'];let body='';
  if(detailTab==='brief')body=`${move(j).choice?'<div class="move"><b>'+esc(move(j).choice)+'</b> '+esc(move(j).detail||'')+'</div>':''}<h3>Decision brief</h3>${j.decisionBrief?prose(j.decisionBrief):'<div class="info-box">No new decision brief yet. Existing research below may have unresolved source or date checks.</div>'}${!j.decisionBrief&&j.fitRead?'<h3>Existing fit read</h3>'+prose(j.fitRead):''}${j.prep?.edge?'<h3>Role &amp; watch-outs</h3>'+prose(j.prep.edge):''}${j.prep?.background?'<details><summary>Company background</summary>'+prose(j.prep.background)+'</details>':''}<h3>Verification</h3><div class="info-box">${esc(basis)}<br>${j.lastVerifiedAt?'Employer content read: '+esc(j.lastVerifiedAt):'Employer content read: not recorded'}<br>${j.employerPostedAt?'Employer publication date: '+esc(j.employerPostedAt):'Employer publication date: unknown'}${j.closeDate?'<br>Application deadline: '+esc(j.closeDate):''}</div>${j.nextAction?'<h3>Next action</h3>'+prose(j.nextAction):''}${j.suggestedUpdate?'<h3>Employer reply · proposed update</h3>'+prose(j.suggestedUpdate):''}<div class="detail-links">${link(j.applyLink,'Open employer application','primary-btn')}${link(j.link,'Discovery source','quiet')}</div><p class="inline-notice">Opening the employer link does not submit an application.</p>`;
- if(detailTab==='prep')body=`<h3>Likely questions and your examples</h3>${j.prep?.likely?prose(j.prep.likely):'<p class="inline-notice">Interview preparation has not been recorded for this opportunity.</p>'}<h3>Questions to ask</h3>${j.prep?.questions?prose(j.prep.questions):'<p class="inline-notice">No interview questions have been recorded yet.</p>'}`;
+ if(detailTab==='prep')body=`<section id="rehearsal" aria-label="Career evidence">${preview?'':'Loading interview evidence…'}</section>${j.prep?.likely?'<h3>Earlier preparation</h3>'+prose(j.prep.likely):''}${j.prep?.questions?'<h3>Earlier questions</h3>'+prose(j.prep.questions):''}`;
  if(detailTab==='contacts')body=`<h3>${esc(contactPath(j).choice)}</h3><p class="inline-notice">Check prior replies and referrals before writing. Confirm the recipient and professional address separately.</p>${prose(j.contactResearch||j.contactReferral||'Contact research is queued. We will look for a named recruiter, a source-backed likely manager, and a genuine referral path. An executive title alone does not establish hiring responsibility.')}<div class="detail-links">${link('https://hunter.io/email-finder','Find a work email in Hunter','quiet')}</div><p class="inline-notice">Use a verified company domain and a named person. A guessed or accept-all address remains uncertain.</p>${ops?.hunterConfigured?'<form id="hunter-form" class="hunter-form"><label>Company domain<input name="domain" placeholder="company.com" required></label><label>First name<input name="firstName" required></label><label>Last name<input name="lastName" required></label><button class="quiet" type="submit">Look up in Hunter (uses account credits)</button></form><div id="hunter-result"></div>':''}<h3>Outreach package</h3>${j.outreach?prose(j.outreach):'<p class="inline-notice">A short personal note and tailored application materials can be prepared once the role and recipient are verified. Nothing is sent automatically.</p>'}`;
  if(detailTab==='history')body=`<h3>Next action</h3>${prose(j.nextAction||'No next action recorded.')}<h3>Activity &amp; source history</h3>${prose(j.notes||'No activity recorded.')}`;
  $('detail').innerHTML=`<div class="detail-head"><button class="panel-dismiss" aria-label="Close details" data-dismiss-detail>×</button><div class="company">${esc(j.company)}<span class="stage-label">${esc(j.stage)}</span>${fitBadge(j)}</div><h2>${esc(j.role)}</h2><div class="meta"><span>${esc(j.comp||'Compensation needs checking')}</span><span>${esc(j.workMode)}</span></div></div><div class="detail-tabs" role="tablist" aria-label="Opportunity sections">${tabs.map(t=>`<button role="tab" aria-selected="${t===detailTab}" class="${t===detailTab?'active':''}" data-detail-tab="${t}">${{brief:'Role brief',prep:'Interview prep',contacts:'Contact path',history:'History'}[t]}</button>`).join('')}</div><div class="detail-body">${body}</div><div class="detail-controls"><button class="primary-btn" data-pursue="${j.id}" ${preview?'disabled':''}>${j.pursue?'Pursuing ✓':'Pursue this role'}</button><button class="quiet" data-close="${j.id}" ${preview?'disabled':''}>Close</button>${link('/classic.html','Full tools','quiet')}</div>`;
+ if(detailTab==='prep')loadRehearsal(j.id,$('rehearsal'));
 }
 const pendingLeads=new Set();
 async function saveLeadDecision(id,decision){
