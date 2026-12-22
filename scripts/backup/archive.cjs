@@ -3,6 +3,20 @@ const {gzipSync,gunzipSync}=require('node:zlib');
 const policy=require('../../config/backup-policy.json');
 const hash=value=>createHash('sha256').update(value).digest('hex');
 const canonical=value=>JSON.stringify(value);
+// Hash the same JSON representation as v1 without duplicating a whole table.
+function* parts(rows) {
+ let chunk='[';
+ for(const [i,row] of rows.entries()){
+  chunk+=(i?',':'')+canonical(row);
+  if(chunk.length>=65536){yield chunk;chunk='';}
+ }
+ yield chunk+']';
+}
+function tableHash(rows){
+ const digest=createHash('sha256');
+ for(const chunk of parts(rows))digest.update(chunk);
+ return digest.digest('hex');
+}
 function validateSnapshot(snapshot) {
  if(snapshot?.version!==1||!Array.isArray(snapshot.schema)||!snapshot.data||!Array.isArray(snapshot.functions))throw Error('Incomplete backup snapshot.');
  const names=Object.keys(snapshot.data),defined=snapshot.schema.map(t=>t.name);
@@ -19,7 +33,7 @@ function validateSnapshot(snapshot) {
  for(const row of records){if(!Object.hasOwn(counts,row.table_key))throw Error('Unmapped record table.');counts[row.table_key]++;}
  for(const link of snapshot.data['public.waypoint_record_links']||[])if(!ids.has(link.record_id)||!ids.has(link.target_id))throw Error('Orphaned linked record.');
  for(const comment of snapshot.data['public.waypoint_comments']||[])if(!ids.has(comment.record_id))throw Error('Orphaned record comment.');
- const checksums=Object.fromEntries(names.sort().map(name=>[name,{rows:snapshot.data[name].length,sha256:hash(canonical(snapshot.data[name]))}]));
+ const checksums=Object.fromEntries(names.sort().map(name=>[name,{rows:snapshot.data[name].length,sha256:tableHash(snapshot.data[name])}]));
  return {version:1,capturedAt:snapshot.capturedAt,counts,checksums};
 }
 function keyBytes(key) {
@@ -28,7 +42,29 @@ function keyBytes(key) {
 }
 function seal(snapshot,key){
  const manifest=validateSnapshot(snapshot),plain=Buffer.from(canonical({manifest,snapshot}));
- const compressed=gzipSync(plain),iv=randomBytes(12),cipher=createCipheriv('aes-256-gcm',keyBytes(key),iv);
+ return encrypt(gzipSync(plain),manifest,key);
+}
+async function sealPaged(snapshot,key){
+ const manifest=validateSnapshot(snapshot);
+ const {data,...header}=snapshot;
+ function* chunks(){
+  yield '{"manifest":'+canonical(manifest)+',"snapshot":'+canonical(header).slice(0,-1)+',"data":{';
+  let first=true;
+  for(const [name,rows] of Object.entries(data)){
+   yield (first?'':',')+canonical(name)+':';
+   first=false;
+   yield* parts(rows);
+  }
+  yield '}}}';
+ }
+ const z=require('node:zlib').createGzip({level:7});
+ const output=require('node:stream/consumers').buffer(z);
+ const {pipeline}=require('node:stream/promises');
+ const [bytes]=await Promise.all([output,pipeline(require('node:stream').Readable.from(chunks()),z)]);
+ return encrypt(bytes,manifest,key);
+}
+function encrypt(compressed,manifest,key){
+ const iv=randomBytes(12),cipher=createCipheriv('aes-256-gcm',keyBytes(key),iv);
  const data=Buffer.concat([cipher.update(compressed),cipher.final()]);
  const archive=Buffer.concat([Buffer.from('WPBK0001'),iv,cipher.getAuthTag(),data]);
  if(archive.length>policy.maximumBackupBytes)throw Error('Encrypted backup exceeds the per-copy cap.');
@@ -44,4 +80,4 @@ function unseal(archive,key){
  if(canonical(verified)!==canonical(result.manifest))throw Error('Backup manifest does not match restored data.');
  return result;
 }
-module.exports={seal,unseal,validateSnapshot,hash};
+module.exports={seal,sealPaged,unseal,validateSnapshot,hash};
