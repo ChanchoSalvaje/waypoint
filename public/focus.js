@@ -118,7 +118,7 @@ function tucsonDate(value,withTime=false){
  return d?d.toLocaleString('en-US',{timeZone:'America/Phoenix',month:'short',day:'numeric',...(withTime?{hour:'numeric',minute:'2-digit'}:{})}):'';
 }
 function postCard(post,activeById,repeated){
- const active=activeById.get(post.id),status=active?.stage||(post.decision==='Close'?'Closed by you':post.decision==='Pursue'?'Pursuing':post.status);
+ const active=activeById.get(post.id),status=active?.stage||(post.decision==='Close'?'Closed by you':post.state==='Processed'?'Processed':post.decision==='Pursue'?'Pursuing':post.status);
  const observed=post.firstSeenAt?(post.usesCreatedTime?'Logged ':'First seen ')+tucsonDate(post.firstSeenAt,true):'Logged '+post.dateFound;
  const employer=tucsonDate(post.employerAt);
  const source=link(post.applyUrl||post.sourceUrl,'View posting');

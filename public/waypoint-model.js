@@ -98,9 +98,9 @@
   }
   function inPostReview(post, currentStage) {
     if ((currentStage || post.stage) === 'Closed' || post.decision === 'Close') return false;
-    // A processed lead that became an opportunity is represented by the tracked row.
-    if (post.decision === 'Pursue') return true;
-    return post.state !== 'Ignored' && post.state !== 'Processed';
+    // Processed decisions are historical, even if the tracked job has a different key.
+    if (post.state === 'Processed') return false;
+    return post.state !== 'Ignored' || post.decision === 'Pursue';
   }
   function postRows(items, length, history, now = new Date()) {
     if (length) return recentPosts(items,length,now);
