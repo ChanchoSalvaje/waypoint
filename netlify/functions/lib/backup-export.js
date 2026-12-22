@@ -5,7 +5,9 @@ async function assemble(read, previous) {
   if (!snapshot?.pages || !Array.isArray(snapshot.schema) || !snapshot.schema.length ||
       Object.keys(snapshot.pages).length !== snapshot.schema.length) throw Error('Invalid inventory');
   snapshot.data = {};
-  for (const {name} of snapshot.schema) {
+  // Read mutable records before the append-only ledger and static history.
+  const ordered=[...snapshot.schema].sort((a,b)=>Number(b.name==='public.waypoint_records')-Number(a.name==='public.waypoint_records'));
+  for (const {name} of ordered) {
     if (!/^(public\.waypoint_|waypoint_migration\.)[a-z_]+$/.test(name) ||
         !Array.isArray(snapshot.pages[name]) || Object.hasOwn(snapshot.data,name)) throw Error('Invalid table');
     const rows = snapshot.data[name] = [];
