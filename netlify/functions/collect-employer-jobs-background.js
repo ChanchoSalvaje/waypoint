@@ -60,17 +60,29 @@ function createHandler(deps = {}) {
       if (wd(first)) {
         const until = Math.max(blockedUntil,cooldown(first).board);
         if (probing && (!clean || !workday.length || until > +clock())) continue;
-        if (until > +clock()) {
+        // When repeated throttling outlasts the standard quiet window, put
+        // the recovery read last and give it three uninterrupted minutes.
+        // A cooldown ending inside that wait must still be checked afterwards.
+        const quiet = cooldown(first).strike >= 5 ? 180000 : recovering(first) ? 90000 : gap;
+        const readyAt = lastEnd ? lastEnd + quiet : 0;
+        const canWait = !probing && recovering(first) && until <= readyAt && blockedUntil <= +clock();
+        if (until > +clock() && !canWait) {
           clean = false; policy.deferred++;
           failures.push(first.fields[S.Company]+': Workday cooldown until '+new Date(until).toISOString());
           continue;
         }
-        const delay = lastEnd + (recovering(first) ? Math.max(90000,gap) : gap) - +clock();
+        const delay = readyAt - +clock();
         if (Date.now() + Math.max(0,delay) + 20000 > deadline) {
           failures.push('Workday runtime budget reached; remaining reads deferred.');
           break;
         }
         if (delay > 0) await wait(delay);
+        if (until > +clock()) {
+          clean = false; policy.deferred++;
+          failures.push(first.fields[S.Company]+': Workday cooldown until '+new Date(until).toISOString());
+          continue;
+        }
+        if (recovering(first)) policy.recoveryQuietMs = quiet;
         if (probing) policy.trial = {source:first.id, result:'pending'};
         else policy.attempted++;
       }
