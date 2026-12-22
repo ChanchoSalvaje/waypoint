@@ -6,6 +6,8 @@ function health(latest,lastAttempt,now=Date.now()){
  return {state:!Number.isFinite(age)||age<0||age>policy.staleAfterHours*3600000?'stale':lastAttempt?.state==='failed'?'warning':'healthy',
   lastVerifiedAt:latest?.verified===true?latest.capturedAt:null,lastAttemptAt:lastAttempt?.startedAt||null,
   lastAttemptState:lastAttempt?.state||null,phase:lastAttempt?.phase||null,
+  format:latest?.format||(latest?.verified?'WPBK0001':null),
+  transferBytes:lastAttempt?.transferBytes??null,remainingTransferBytes:lastAttempt?.remainingTransferBytes??null,
   bytes:latest?.bytes||null,verifiedRows:latest?.verifiedRows||null,staleAfterHours:policy.staleAfterHours};
 }
 async function listed(store,prefix){
@@ -79,7 +81,7 @@ async function run({store,readSnapshot,key,spendBlock,now=()=>new Date()}){
   const restored=await unsealPaged(readback,key);
   phase='receipt';
   const verifiedRows=Object.fromEntries(Object.entries(restored.manifest.checksums).map(([table,v])=>[table,v.rows]));
-  const receipt={verified:true,paged,verifiedRows,capturedAt:restored.manifest.capturedAt,bytes:archive.length,sha256};
+  const receipt={verified:true,format:archive.subarray(0,8).toString(),paged,verifiedRows,capturedAt:restored.manifest.capturedAt,bytes:archive.length,sha256};
   if(!(await store.setJSON('receipts/'+id,receipt,{onlyIfNew:true})).modified)throw Error('Receipt conflict.');
   await store.setJSON('latest.json',receipt);
   phase='retention';
@@ -89,7 +91,7 @@ async function run({store,readSnapshot,key,spendBlock,now=()=>new Date()}){
    await store.delete(old.key);await store.delete(old.key.replace('archives/','receipts/'));
   }
   for(const item of attempts)if(item.key.slice(9,19)<new Date(+start-32*86400000).toISOString().slice(0,10))await store.delete(item.key);
-  const completed={startedAt,state:'success',transferBytes,bytes:archive.length,verifiedAt:now().toISOString()};
+  const completed={startedAt,state:'success',transferBytes,remainingTransferBytes:policy.maximumMonthlyTransferBytes-monthly-transferBytes,bytes:archive.length,verifiedAt:now().toISOString()};
   await store.setJSON(attempt,completed);await store.setJSON('last-attempt.json',completed);
   await store.delete('lease.json');return {verified:true,bytes:archive.length,capturedAt:receipt.capturedAt,transferBytes};
  }catch(error){

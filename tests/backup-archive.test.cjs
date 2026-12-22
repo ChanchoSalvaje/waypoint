@@ -35,3 +35,16 @@ test('bounded verification agrees with the standard offline restore for multiple
  archive[50]^=1;
  await assert.rejects(unsealPaged(archive,key));
 });
+
+test('both paged formats restore cleanly and version changes fail authentication',async()=>{
+ const {sealPaged,unsealPaged}=require('../scripts/backup/archive.cjs'),key='ab'.repeat(32);
+ const source=snapshot();
+ for(const format of ['WPBK0001','WPBK0002']){
+  const {archive}=await sealPaged(source,key,format);
+  assert.equal(archive.subarray(0,8).toString(),format);
+  assert.deepEqual(unseal(archive,key).snapshot,source);
+  assert.deepEqual((await unsealPaged(archive,key)).snapshot,source);
+  archive[7]=archive[7]===49?50:49;
+  await assert.rejects(unsealPaged(archive,key));
+ }
+});

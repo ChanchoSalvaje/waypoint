@@ -44,10 +44,10 @@ function seal(snapshot,key){
  const manifest=validateSnapshot(snapshot),plain=Buffer.from(canonical({manifest,snapshot}));
  return encrypt(gzipSync(plain),manifest,key);
 }
-async function sealPaged(snapshot,key){
+async function sealPaged(snapshot,key,format='WPBK0002'){
  const manifest=validateSnapshot(snapshot);
  const {data,...header}=snapshot;
- // Newlines between JSON tokens preserve the original v1 format. Each
+ // Newlines between JSON tokens preserve the original JSON layout. Each
  // group can be parsed independently, keeping verification memory bounded.
  function* chunks(){
   yield '{"manifest":'+canonical(manifest)+',"snapshot":'+canonical(header).slice(0,-1)+',"data":{\n';
@@ -61,31 +61,43 @@ async function sealPaged(snapshot,key){
   }
   yield '}}}';
  }
- const z=require('node:zlib').createGzip({level:7});
+ const zlib=require('node:zlib');
+ const {BROTLI_PARAM_QUALITY,BROTLI_PARAM_LGWIN}=zlib.constants;
+ // A larger history window can compress repeated audit fields across pages.
+ const z=format==='WPBK0001'?zlib.createGzip({level:7}):zlib.createBrotliCompress({
+  params:{[BROTLI_PARAM_QUALITY]:5,[BROTLI_PARAM_LGWIN]:24}
+ });
  const output=require('node:stream/consumers').buffer(z);
  const {pipeline}=require('node:stream/promises');
  const [bytes]=await Promise.all([output,pipeline(require('node:stream').Readable.from(chunks()),z)]);
- return encrypt(bytes,manifest,key);
+ return encrypt(bytes,manifest,key,format);
 }
-function encrypt(compressed,manifest,key){
+function encrypt(compressed,manifest,key,format='WPBK0001'){
+ if(!['WPBK0001','WPBK0002'].includes(format))throw Error('Unknown backup format.');
  const iv=randomBytes(12),cipher=createCipheriv('aes-256-gcm',keyBytes(key),iv);
+ if(format==='WPBK0002')cipher.setAAD(Buffer.from(format));
  const data=Buffer.concat([cipher.update(compressed),cipher.final()]);
- const archive=Buffer.concat([Buffer.from('WPBK0001'),iv,cipher.getAuthTag(),data]);
+ const archive=Buffer.concat([Buffer.from(format),iv,cipher.getAuthTag(),data]);
  if(archive.length>policy.maximumBackupBytes)throw Error('Encrypted backup exceeds the per-copy cap.');
  return {archive,manifest,sha256:hash(archive)};
 }
 function authenticatedBytes(archive,key){
  archive=Buffer.from(archive);
- if(archive.length<37||archive.length>policy.maximumBackupBytes||archive.subarray(0,8).toString()!=='WPBK0001')throw Error('Invalid encrypted backup.');
+ const format=archive.subarray(0,8).toString();
+ if(archive.length<37||archive.length>policy.maximumBackupBytes||!['WPBK0001','WPBK0002'].includes(format))throw Error('Invalid encrypted backup.');
  const decipher=createDecipheriv('aes-256-gcm',keyBytes(key),archive.subarray(8,20));decipher.setAuthTag(archive.subarray(20,36));
- return Buffer.concat([decipher.update(archive.subarray(36)),decipher.final()]);
+ if(format==='WPBK0002')decipher.setAAD(Buffer.from(format));
+ return {format,input:Buffer.concat([decipher.update(archive.subarray(36)),decipher.final()])};
 }
 function unseal(archive,key){
- return verify(JSON.parse(gunzipSync(authenticatedBytes(archive,key),{maxOutputLength:256*1024*1024})));
+ const {format,input}=authenticatedBytes(archive,key);
+ const decode=format==='WPBK0002'?require('node:zlib').brotliDecompressSync:gunzipSync;
+ return verify(JSON.parse(decode(input,{maxOutputLength:256*1024*1024})));
 }
 async function unsealPaged(archive,key){
- const input=authenticatedBytes(archive,key);
- const stream=require('node:zlib').createGunzip();
+ const {format,input}=authenticatedBytes(archive,key);
+ const zlib=require('node:zlib');
+ const stream=format==='WPBK0002'?zlib.createBrotliDecompress():zlib.createGunzip();
  stream.end(input);
  let result,rows,rest='',bytes=0;
  stream.setEncoding('utf8');
