@@ -55,10 +55,13 @@ test('cohort ranges are inclusive and every breakdown conserves totals',()=>{
 
 test('date views retain tracked jobs, new leads and overrides, not completed screens',()=>{
   const posts=['New','Processed','Ignored'].map(state=>({id:state,kind:'lead',state,dateFound:today}));
-  posts.push({id:'p',state:'Processed',decision:'Pursue',kind:'lead',dateFound:today},
-    {id:'s',stage:'Saved',kind:'opportunity',dateFound:today});
+  posts.push({id:'p',state:'Ignored',decision:'Pursue',kind:'lead',dateFound:today},
+    {id:'s',stage:'Saved',kind:'opportunity',dateFound:today},
+    {id:'done',state:'Processed',decision:'Pursue',kind:'lead',dateFound:today});
   assert.deepEqual(M.recentPosts(posts,1,now).filter(p=>M.inPostReview(p)).map(p=>p.id),['New','p','s']);
-  assert.equal(M.postRows(posts,1,true,now).length,5);
+  assert.equal(M.postRows(posts,1,true,now).length,6);
+  assert.equal(M.inPostReview(posts[5]),false);
+  assert.equal(M.inPostReview({...posts[0],decision:'Pursue'}),true);
   assert.equal(M.inPostReview({...posts[3],decision:'Close'}),false);
   assert.equal(M.inPostReview(posts[4],'Closed'),false);
   assert.equal(M.postRows(posts,0,false,now).length,1);
