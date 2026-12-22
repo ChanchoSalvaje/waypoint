@@ -161,3 +161,59 @@ test('repeat throttles slow recovery without relaxing Retry-After',()=>{
   const now=Date.now();
   assert.ok(pace.state(pace.backoff({message:'429',retryAfter:'172800'},'',now)).provider>=now+172800000);
 });
+
+const wdRoot='https://sample.wd12.myworkdayjobs.com/';
+const wdRead=paths=>require('../netlify/functions/lib/boards').fetchBoard('Workday','sample.wd12:Careers',
+  async()=>({ok:true,text:async()=>'<urlset>'+paths.map(path=>'<url><loc>'+wdRoot+path+'</loc></url>').join('')+'</urlset>'}));
+test('localized and Unicode listings retain the configured site, stable key and canonical URL',async()=>{
+  const jobs=await wdRead(['en-US/Careers/job/Montréal/AI-Program-Manager_J1','Careers/job/Remote/AI-Program-Manager_J1']);
+  assert.equal(jobs.length,1);
+  assert.equal(jobs[0].location,'Montréal');
+  assert.equal(jobs[0].key,'wd:sample.wd12:careers:J1');
+  assert.equal(jobs[0].url,wdRoot+'en-US/Careers/job/Montr%C3%A9al/AI-Program-Manager_J1');
+});
+test('invalid locations, other sites, traversal, malformed escapes and query links stay out',async()=>{
+  const bad=['Other/job/PMO_1','Careers/job/../PMO_2','Careers/job/%2e%2e/PMO_3','Careers/job/%2F/PMO_4','Careers/job/%E0/PMO_5','Careers/job/PMO_6?x','Careers/job/PMO_7#x','Careers/job/PMO','Careers/job/%252f/PMO_9'];
+  await assert.rejects(wdRead(bad),/Invalid/);
+  const jobs=await wdRead([...bad,'Careers/job/PMO_OK']);
+  assert.equal(jobs.rejectedListings,bad.length);
+  assert.deepEqual(jobs.map(j=>j.id),['OK']);
+});
+test('partial Workday writes verified leads once, holds last good snapshot and recovers cleanly',async()=>{
+  let paths=['Careers/job/AI-Program-Manager_42','Other/job/PMO_7'];
+  const f=fixture({reader:()=>wdRead(paths),baseline:'["old"]'});
+  const src=f.rows[schema.sources][0].fields;
+  src[S.Provider]='Workday';
+  for(let i=0;i<2;i++){
+    await f.handler(event);
+    assert.equal(f.leadCreates(),1);
+    assert.equal(src[S['Known Job IDs']],'["old"]');
+    assert.equal(src[S['Last Success']],undefined);
+    assert.match(src[S['Last Error']],/1 rejected/);
+    assert.equal(f.rows[schema.runs][i].fields[R.Status],'Partial');
+    f.advance();
+  }
+  paths.pop();
+  await f.handler(event);
+  assert.equal(f.leadCreates(),1);
+  assert.equal(src[S['Known Job IDs']],'["42","old"]');
+  assert.equal(src[S['Last Error']],'');
+  assert.ok(src[S['Last Success']]);
+});
+test('a partial first read cannot establish a baseline or manufacture new jobs',async()=>{
+  const f=fixture({baseline:null,reader:()=>wdRead(['Careers/job/PMO_1','Other/job/PMO_2'])});
+  const src=f.rows[schema.sources][0].fields;
+  src[S.Provider]='Workday';
+  await f.handler(event);
+  assert.equal(f.leadCreates(),0);
+  assert.equal(src[S['Known Job IDs']],undefined);
+  assert.match(src[S['Last Error']],/Incomplete/);
+});
+test('repeatedly throttled board recovers last with a quiet window',async()=>{
+  const calls=[];
+  const f=pacedFixture(async(p,id)=>{calls.push(id);return [job]});
+  f.sources[1].fields[S['Last Error']]='HTTP 429 [wd:4:1:1]';
+  await f.handler(event);
+  assert.ok(calls.indexOf('A')>calls.indexOf('B'));
+  assert.equal(f.waits[0],90000);
+});

@@ -42,13 +42,17 @@ function createHandler(deps = {}) {
     const batches = [];
     for (let i=0; i<other.length; i+=READ_BATCH) batches.push(other.slice(i,i+READ_BATCH));
     // Drain ordinary batches independently of provider-specific cooldowns.
+    // Give a rate-limited tenant a quiet recovery window after other feeds.
+    // Absolute provider and tenant deadlines still gate every request.
+    const recovering = row => pacing.state(row.fields[S['Last Error']]).strike >= 2;
+    workday.sort((a,b)=>Number(recovering(a))-Number(recovering(b)));
     for (const row of workday) batches.push([row]);
     if (trial) batches.push([trial]);
     const cooldown = r => pacing.state(r.fields[S['Last Error']]);
     let blockedUntil = Math.max(0,...sources.filter(wd).map(r=>cooldown(r).provider));
     let lastEnd = 0, clean = true;
     const gap=pacing.recoveryGap(workday,S);
-    const policy = {version:2, gapMs:gap, limitedWindows:[], active:workday.length, attempted:0, deferred:0, trial:null};
+    const policy = {version:3, gapMs:gap, limitedWindows:[], active:workday.length, attempted:0, deferred:0, trial:null};
     const wait = deps.sleep || (ms=>new Promise(resolve=>setTimeout(resolve,ms)));
     for (const batch of batches) {
       if (Date.now() > deadline) { failures.push("Runtime budget reached. Remaining boards were not checked."); break; }
@@ -61,7 +65,11 @@ function createHandler(deps = {}) {
           failures.push(first.fields[S.Company]+': Workday cooldown until '+new Date(until).toISOString());
           continue;
         }
-        const delay = lastEnd + gap - +clock();
+        const delay = lastEnd + (recovering(first) ? Math.max(90000,gap) : gap) - +clock();
+        if (Date.now() + Math.max(0,delay) + 20000 > deadline) {
+          failures.push('Workday runtime budget reached; remaining reads deferred.');
+          break;
+        }
         if (delay > 0) await wait(delay);
         if (probing) policy.trial = {source:first.id, result:'pending'};
         else policy.attempted++;
@@ -78,6 +86,9 @@ function createHandler(deps = {}) {
         try {
           if (result.status === 'rejected') throw result.reason;
           const jobs = result.value;
+          const skipped = wd(row) && jobs.rejectedListings;
+          if (skipped && (probing || !f[S['Known Job IDs']]))
+            throw Error('Incomplete Workday baseline: '+skipped+' rejected listings.');
           if (probing) {
             // A trial is diagnostic only. Leave the feed disabled and preserve all baselines.
             policy.trial = {source:row.id, result:'parsed', jobs:jobs.length};
@@ -96,6 +107,9 @@ function createHandler(deps = {}) {
             await verify(schema.leads, saved.map((r,i)=>({id:r.id,fields:entries[i].fields})));
           }
           candidates.forEach(j => keys.add(j.key)); written += entries.length;
+          // Keep all last-good fields unchanged on partial parsing. The verified
+          // inbox keys prevent replays when a complete snapshot returns.
+          if (skipped) throw Error('Partial Workday feed: '+skipped+' rejected listings; '+jobs.length+' valid.');
           const ids = jobs.map(j=>j.id);
           const snapshot = JSON.stringify(wd(row) ? pacing.recentIds(ids,prior) : ids);
           if(wd(row) && jobs.length===100) policy.limitedWindows.push(row.id);

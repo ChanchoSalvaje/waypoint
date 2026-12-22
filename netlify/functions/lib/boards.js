@@ -35,17 +35,37 @@ function workdayListings(board, xml) {
   }
   const seen = new Set(), jobs = [];
   const label = part => decodeURIComponent(part).replace(/[-_]+/g, ' ').trim();
-  for (const [,url] of links) {
-    const path = url.slice(root.length).split('/');
-    if (!url.startsWith(root) || ![1,2].includes(path.length) || new URL(url).href !== url ||
-        /[?#\\]/.test(url)) throw new Error('Invalid Workday listing URL.');
-    const slug = path.pop(), split = slug.lastIndexOf('_'), id = slug.slice(split+1);
-    if (split < 0 || !/^[a-zA-Z0-9.-]+$/.test(id)) throw new Error('Invalid Workday requisition.');
-    if (seen.has(id)) continue;
-    seen.add(id);
-    jobs.push({id, key:'wd:'+board.toLowerCase()+':'+id, title:label(slug.slice(0,split)) || id,
-      location:label(path[0] || ''), url, apply:url, text:'', timestamp:null, timestampKind:'Not supplied'});
+  const expected = new URL(root);
+  let rejected = 0;
+  for (const [,raw] of links) {
+    try {
+      // Workday sometimes emits a locale before the site and unescaped Unicode.
+      // Validate the original path before URL normalization can erase traversal.
+      const input = raw.replace(/&amp;/g, '&');
+      if (!input.startsWith(expected.origin + '/') || /[?#\\\x00-\x1f\x7f]/.test(input))
+        throw Error();
+      const parts = input.slice(expected.origin.length + 1).split('/');
+      if (/^[a-z]{2}-[A-Z]{2}$/.test(parts[0])) parts.shift();
+      if (parts.shift() !== board.split(':')[1] || parts.shift() !== 'job' ||
+          ![1,2].includes(parts.length)) throw Error();
+      for (const part of parts) {
+        const decoded = decodeURIComponent(part);
+        if (!decoded.trim() || /^\.{1,2}$/.test(decoded) ||
+            /[\/\\\x00-\x1f\x7f]|%[a-f\d]{2}/i.test(decoded)) throw Error();
+      }
+      const url = new URL(input).href;
+      const slug = parts.pop(), split = slug.lastIndexOf('_'), id = slug.slice(split+1);
+      if (split < 0 || !/^[a-zA-Z0-9.-]+$/.test(id)) throw Error();
+      if (seen.has(id)) continue;
+      seen.add(id);
+      jobs.push({id, key:'wd:'+board.toLowerCase()+':'+id, title:label(slug.slice(0,split)) || id,
+        location:label(parts[0] || ''), url, apply:url, text:'', timestamp:null, timestampKind:'Not supplied'});
+    } catch {
+      rejected++;
+    }
   }
+  if (!jobs.length) throw new Error('Invalid Workday listing URL or requisition.');
+  if (rejected) jobs.rejectedListings = rejected;
   return jobs;
 }
 function usListings(board, data, offset) {
