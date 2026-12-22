@@ -1,6 +1,7 @@
 // Aggregate only the fields required to compare dated application cohorts.
 // Include closed applications, exclude proposed outcomes and unsubmitted leads.
 const {schema,list,json}=require('./lib/airtable');
+const {canonicalStage,opportunityMatches}=require('../../public/waypoint-model');
 const F=['Date Applied','Stage','Source','Furthest Reached','Fit Score','Lane','Entry Path'];
 const buckets=['source','fit','lane','path'];
 function summarize(rows, today, period){
@@ -10,17 +11,18 @@ function summarize(rows, today, period){
   let undated=0;
   for(const r of rows){
     const date=String(r['Date Applied']||'').slice(0,10);
-    const open=['Applied','Screening','Interviewing','Offer'].includes(r.Stage);
-    const reached=r['Furthest Reached'];
+    const stage=canonicalStage(r.Stage);
+    const open=opportunityMatches({stage},'applied');
+    const reached=canonicalStage(r['Furthest Reached']);
     const valid=/^\d{4}-\d{2}-\d{2}$/.test(date)&&Number.isFinite(Date.parse(date))&&new Date(date).toISOString().startsWith(date);
     if(!valid||date>today){
-      if(open||date||['Applied','Screen','Interview','Offer'].includes(reached))undated++;
+      if(open||date||opportunityMatches({stage:reached},'applied'))undated++;
       continue;
     }
     if(date<begin)continue;
-    const offer=r.Stage==='Offer'||reached==='Offer';
-    const interview=offer||r.Stage==='Interviewing'||reached==='Interview';
-    const screen=interview||r.Stage==='Screening'||reached==='Screen';
+    const offer=stage==='Offer'||reached==='Offer';
+    const interview=offer||stage==='Interviewing'||reached==='Interviewing';
+    const screen=interview||stage==='Screening'||reached==='Screening';
     const values={source:r.Source,fit:r['Fit Score']?'Fit '+r['Fit Score']:null,lane:r.Lane,path:r['Entry Path']};
     const add=b=>{b.applications++;b.screenOrFurther+=+screen;b.interviews+=+interview;b.offers+=+offer;b.active+=+open;};
     add(total);

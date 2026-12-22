@@ -1,6 +1,6 @@
 const { list, schema, json } = require('./lib/airtable');
 const { mapRecord } = require('./jobs');
-const { windowStart } = require('../../public/waypoint-model');
+const { windowStart, sourceKeys } = require('../../public/waypoint-model');
 
 const leadOutput = {
   sourceKey: 'Source Key',
@@ -66,8 +66,8 @@ function mapOpportunity(row) {
 }
 
 function combinePosts(leads, opportunities) {
-  const trackedKeys = new Set(opportunities.flatMap(item => item.sourceKey.split(/[\s|,;]+/).filter(Boolean)));
-  return [...opportunities, ...leads.filter(item => !item.sourceKey || !trackedKeys.has(item.sourceKey))];
+  const trackedKeys = new Set(opportunities.flatMap(item => sourceKeys(item.sourceKey)));
+  return [...opportunities, ...leads.filter(item => !sourceKeys(item.sourceKey).some(key=>trackedKeys.has(key)))];
 }
 
 exports.handler = async () => {

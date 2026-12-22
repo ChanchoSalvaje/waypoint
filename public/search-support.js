@@ -4,12 +4,18 @@
 })(typeof self==='undefined'?this:self,function(){
   // Read the latest dated assessment. Free text and mailbox checks never confer authority.
   function assessment(value,label,choices,now,maxDays) {
-    const row=String(value||'').split(/\r?\n/).reverse().find(s=>s.startsWith(label+' · '));
-    if(!row)return null;
-    const [,date,choice,detail]=row.split(' · ');
-    const age=(Date.parse(now)-Date.parse(date))/86400000;
-    if(!/^\d{4}-\d\d-\d\d$/.test(date)||!(age>=0&&age<=maxDays)||!choices.includes(choice))return null;
-    return {date,choice,detail};
+    let latest;
+    for(const line of String(value||'').split(/\r?\n|\\n/)){
+      const row=line.trim();
+      if(!row.startsWith(label+' · ')) continue;
+      const [,date,choice,...rest]=row.split(' · ');
+      if(!/^\d{4}-\d\d-\d\d$/.test(date) || !Number.isFinite(Date.parse(date)) ||
+        !new Date(date).toISOString().startsWith(date)) continue;
+      if(!latest || date>=latest.date) latest={date,choice,detail:rest.join(' · ').trim()};
+    }
+    if(!latest || !choices.includes(latest.choice))return null;
+    const age=(Date.parse(now)-Date.parse(latest.date))/86400000;
+    return age>=0 && age<=maxDays ? latest : null;
   }
   const routes=['Referral','Confirmed manager','Likely manager','Recruiter','Posting contact','No verified route'];
   function contact(j,today) {
