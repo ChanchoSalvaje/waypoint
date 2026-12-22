@@ -41,3 +41,49 @@ test('independent freshness checks detect a job that never ran, old backups, and
  assert.equal(health(latest,null,+instant+37*3600000).state,'stale');
  assert.equal(health(latest,{state:'failed',startedAt:instant.toISOString()},+instant).state,'warning');
 });
+
+test('paged backup reuses only matching verified rows and each copy restores on its own',async()=>{
+ const {assemble}=require('../netlify/functions/lib/backup-export');
+ const {unseal}=require('../scripts/backup/archive.cjs');
+ const source=snapshot(),store=new Store();
+ const {data,...header}=source;
+ header.pages=Object.fromEntries(Object.entries(data).map(([name,rows])=>[name,rows.length?[{idx:0,total:rows.length,stamp:'a'.repeat(64)}]:[]]));
+ const reads=[];
+ const read=async(name,i)=>{
+  if(!name)return structuredClone(header);
+  reads.push(name);
+  return {stamp:header.pages[name][i].stamp,rows:structuredClone(data[name])};
+ };
+ const opts={...options(store),readSnapshot:({previous})=>assemble(read,previous)};
+ await run(opts);
+ assert.equal(reads.length,2);
+ reads.length=0;
+ data['public.waypoint_records'][0].fields.notes='Now updated — exact 😀'.repeat(5000);
+ header.pages['public.waypoint_records'][0].stamp='b'.repeat(64);
+ await run(opts);
+ assert.deepEqual(reads,['public.waypoint_records']);
+ const keys=[...store.rows.keys()].filter(n=>n.startsWith('archives/'));
+ assert.deepEqual(unseal(store.rows.get(keys[1]).data,key).snapshot.data,data);
+ assert.notDeepEqual(unseal(store.rows.get(keys[0]).data,key).snapshot.data,data);
+});
+test('a partial page or changed row version fails closed',async()=>{
+ const {assemble}=require('../netlify/functions/lib/backup-export');
+ const name='public.waypoint_records',stamp='a'.repeat(64);
+ const meta={schema:[{name}],pages:{[name]:[{idx:0,total:1,stamp}]}};
+ for(const bad of [{stamp,rows:[]},{stamp:'b'.repeat(64),rows:[{}]}])
+   await assert.rejects(assemble(async part=>part?bad:meta),/changed/);
+});
+test('compressed and ordinary HTTP reads measure the transferred body and reject failed reads',async()=>{
+ const {reader}=require('../netlify/functions/lib/backup-export');
+ const {Readable}=require('node:stream');
+ for(const gzip of [true,false]){
+  const body=Buffer.from(JSON.stringify({ok:true})), bytes=gzip?require('node:zlib').gzipSync(body):body;
+  let used=0,status=200;
+  const read=reader({url:'https://example.invalid',key:'fixture'},null,n=>used+=n,(_url,_opts,cb)=>({
+    on(){},end(){cb(Object.assign(Readable.from([bytes]),{statusCode:status,complete:true,headers:{'content-encoding':gzip?'gzip':undefined}}));}
+  }));
+  assert.deepEqual(await read('',0),{ok:true});
+  assert.equal(used,bytes.length);
+  status=500;await assert.rejects(read('',0),/Export failed/);
+ }
+});

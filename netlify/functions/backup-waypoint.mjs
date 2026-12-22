@@ -1,16 +1,22 @@
-// Ordinary scheduled code, without model calls. Activation is explicit.
+// Preserve the daily schedule. Only the scheduler can issue a short-lived
+// random ticket in private site storage for the longer-running copy.
 import {getStore} from '@netlify/blobs';
+import {randomUUID} from 'node:crypto';
 import backup from './lib/backup.js';
-const {run,configured,runtimeStore}=backup;
-import datastore from './lib/supabase-store.js';
-const {config}=datastore;
 export default async ()=>{
- if(!configured())return new Response('Backups are not activated.');
- const signal=AbortSignal.timeout(25000);
- try{
-  const store=await runtimeStore(signal,getStore),{url,key}=config();
-  const result=await run({store,key:process.env.WAYPOINT_BACKUP_ENCRYPTION_KEY,spendBlock:process.env.WAYPOINT_BACKUP_SPEND_BLOCK,
-   readSnapshot:async()=>{const r=await fetch(url+'/rest/v1/rpc/waypoint_backup_snapshot',{method:'POST',headers:{apikey:key,'Content-Type':'application/json'},body:'{}',signal});if(!r.ok)throw Error('Snapshot unavailable.');return r.json();}});
-  return Response.json(result);
- }catch{return new Response('Backup could not be verified. Previous recovery copies were preserved.',{status:500});}
+ if(!backup.configured())return new Response('Backups are not activated.');
+ const signal=AbortSignal.timeout(15000);
+ try {
+  const password=process.env.BASIC_AUTH_PASSWORD;
+  if(!password)throw Error();
+  const store=await backup.runtimeStore(signal,getStore);
+  const ticket=randomUUID();
+  await store.setJSON('dispatch.json',{ticket,until:Date.now()+120000});
+  const response=await fetch('https://waypoint-hq.netlify.app/.netlify/functions/backup-copy-background',{
+    method:'POST',signal,redirect:'error',headers:{'Content-Type':'application/json',
+    Authorization:'Basic '+Buffer.from((process.env.BASIC_AUTH_USER||'waypoint')+':'+password).toString('base64')},
+    body:JSON.stringify({ticket})});
+  if(response.status!==202)throw Error();
+  return Response.json({dispatched:true});
+ }catch{return new Response('Backup dispatch failed.',{status:500});}
 };

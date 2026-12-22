@@ -6,7 +6,7 @@ The new schedule is disabled until `WAYPOINT_BACKUPS_ENABLED=true` is explicitly
 
 Use modern Netlify Functions with the automatically configured, private, site-wide `waypoint-backups` Blobs store. Do not use a deploy-scoped store: recovery copies must survive application deployments. No endpoint serves archive contents or accepts caller-supplied object keys. The existing site-wide authentication gate also covers backup status.
 
-The ordinary Node backup runs at 10:40 UTC (03:40 Arizona time). It makes no model calls. It reads the service-only transaction-consistent snapshot RPC, compresses it, encrypts it with AES-256-GCM, uploads the encrypted bytes, reads them back, checks their checksum, decrypts them, and verifies their manifest. Only then may it advance the latest-success marker or prune old verified recovery copies.
+The ordinary Node backup runs at 10:40 UTC (03:40 Arizona time). It makes no model calls. It dispatches a background copy using a short-lived, one-use ticket in private storage. The copy reads a versioned inventory and its pages, compresses the snapshot, encrypts it with AES-256-GCM, uploads the encrypted bytes, reads them back, checks their checksum, decrypts them, and verifies their manifest. Only then may it advance the latest-success marker or prune old verified recovery copies.
 
 Set these values in the production Functions scope only:
 
@@ -23,7 +23,7 @@ Require the existing provider hard spending block before activation. This code n
 
 The generic `scripts/backup/preflight.cjs` is for destinations with measured shared byte allowances. Netlify Blobs has no separate account byte quota in the credit-based plan documentation, so this adapter does not invent such an allowance or claim to poll the team's billing configuration. It measures the managed archive inventory before every upload, includes temporary upload overlap, checks the source database size, and maintains a conservative monthly transfer ledger. Reverify the provider hard block if account billing settings change. Other projects' consumption can exhaust the shared credit pool.
 
-The policy caps remain: 25 MiB per archive, 200 MiB of managed archive storage including overlap, 350 MiB source database, 2 GiB of monthly backup transfer, and two attempts per UTC day. A conditional lease prevents overlapping jobs. Network requests share a 25-second deadline, below the scheduled function's execution limit. An uncertain or failed upload does not replace a prior verified recovery point.
+The policy caps remain: 25 MiB per archive, 200 MiB of managed archive storage including overlap, 350 MiB source database, 2 GiB of monthly backup transfer, and two attempts per UTC day. A conditional lease prevents overlapping jobs. The scheduled launcher has a 15-second deadline. The background copy shares one 270-second network deadline within the five-minute lease. A launch is not evidence of a successful copy. An uncertain or failed upload does not replace a prior verified recovery point.
 
 Retain up to seven verified copies; the first three recovery points accumulate as daily backups run. No old verified copies are pruned while fewer than three exist. A failed, unverified object still counts against measured storage; investigate orphaned objects rather than deleting older recovery points to force an upload.
 
@@ -42,3 +42,9 @@ Provider references:
 - https://docs.netlify.com/build/data-and-storage/netlify-blobs/
 - https://docs.netlify.com/build/functions/scheduled-functions/
 - https://docs.netlify.com/manage/accounts-and-billing/billing/billing-for-credit-based-plans/configure-auto-recharge/
+
+## Versioned export
+
+Install supabase/backup-export.sql as a single transaction after the original snapshot grants. Only the server role may execute the export. The inventory captures the schema, counts and ordered row version signatures in a single stable database snapshot. A changed or missing page stops the copy. Identical pages can be obtained from a previous verified, decrypted archive. Every resulting WPBK0001 archive is self-contained. Transfer accounting includes compressed source response bytes, any prior archive read, the upload and the verification download. The runtime, transfer and storage caps remain in force. Restore tests must include the service role grant on the paged export.
+
+Check the protected status for the capture time, latest attempt, failed phase if present, archive bytes and per-table verified counts. Verify each unattended run separately from manual tests. Never record a launch as a completed backup.
