@@ -4,30 +4,62 @@
   function localDate(value=new Date()){return new Intl.DateTimeFormat('en-CA',{timeZone:'America/Phoenix',year:'numeric',month:'2-digit',day:'2-digit'}).format(value);}
   function days(iso,now=new Date()){ const d=date(iso); if(!d)return null;return Math.round((new Date(localDate(now)+'T12:00:00Z')-new Date(localDate(d)+'T12:00:00Z'))/86400000); }
   function due(job,now=new Date()){return job.stage!=='Closed'&&job.nextActionDate&&job.nextActionDate<=localDate(now);}
-  function urgent(job,now=new Date()){const proposed=(job.suggestedUpdate||'').match(/\[(\d{4}-\d{2}-\d{2})[^\]]*\][^\n]*TYPE:\s*(interview|needs-action)/i);const recentProposal=proposed?days(proposed[1]+'T12:00:00Z',now)<=7:/TYPE:\s*(interview|needs-action)/i.test(job.suggestedUpdate||'');const age=job.nextActionDate?days(job.nextActionDate+'T12:00:00Z',now):null;return recentProposal||(due(job,now)&&age<=7);}
-  function research(job){ if(job.researchStatus)return job.researchStatus;return job.decisionBrief?'Partial':job.prep?.background?'Existing research':'Queued'; }
-  // Both interview labels occur in saved records. Classify without rewriting the stage.
+  function urgent(job, now=new Date()) {
+    const text=String(job.suggestedUpdate || '').replace(/\\n/g,'\n');
+    const proposals=[...text.matchAll(/\[(\d{4}-\d{2}-\d{2})[^\]]*\][^\n]*?TYPE:\s*(?:interview|needs-action)\b/gi)];
+    const recent=proposals.length ? proposals.some(([,day])=>{
+      const age=days(day+'T12:00:00Z',now);
+      return age!==null && age>=0 && age<=7;
+    }) : /TYPE:\s*(interview|needs-action)\b/i.test(text);
+    const age=job.nextActionDate ? days(job.nextActionDate+'T12:00:00Z',now) : null;
+    return recent || !!(due(job,now) && age!==null && age<=7);
+  }
+  function research(job) {
+    const status=String(job.researchStatus||'').trim();
+    const brief=String(job.decisionBrief||'').trim();
+    // Only a leading status label is authoritative. Prose can mention any status.
+    const label=status.match(/^(ready|complete|partial|blocked)(?:$|\s*[:—–-])/i)?.[1].toLowerCase();
+    // A status-only projection may omit the brief. An explicitly empty brief needs work.
+    if(label==='ready'||label==='complete')return brief || !Object.hasOwn(job,'decisionBrief') ? 'Ready' : 'Queued';
+    if(label==='partial')return 'Partial';
+    if(label==='blocked')return 'Blocked';
+    return status || (brief?'Partial':job.prep?.background?'Existing research':'Queued');
+  }
+  function canonicalStage(stage) {
+    if(stage==='Interview')return 'Interviewing';
+    if(stage==='Screen')return 'Screening';
+    if(/^Tailoring\s*[-–—]\s*in review$/i.test(stage))return 'Tailoring';
+    return stage;
+  }
   function isInterviewStage(stage) {
-    return stage === 'Interview' || stage === 'Interviewing';
+    return canonicalStage(stage) === 'Interviewing';
   }
   function isAdvancedStage(stage) {
-    return stage === 'Screening' || isInterviewStage(stage) || stage === 'Offer';
+    return canonicalStage(stage) === 'Screening' || isInterviewStage(stage) || stage === 'Offer';
   }
-  function rank(job,now=new Date()){return (urgent(job,now)?1000:0)+(isAdvancedStage(job.stage)?400:0)+(job.stage==='Ready to apply'?350:0)+(job.stage==='Tailoring'?250:0)+({'Worth a look':20,'Verify first':-20,'Low priority':-70}[job.recommendation]||0)+(job.fitBasis==='JD'?30:0)+(job.fit||0)*10+(job.decisionBrief?15:0);}
+  function rank(job,now=new Date()){return (urgent(job,now)?1000:0)+(isAdvancedStage(job.stage)?400:0)+(job.stage==='Ready to apply'?350:0)+(canonicalStage(job.stage)==='Tailoring'?250:0)+({'Worth a look':20,'Verify first':-20,'Low priority':-70}[job.recommendation]||0)+(job.fitBasis==='JD'?30:0)+(job.fit||0)*10+(job.decisionBrief?15:0);}
   function shortlist(jobs,now=new Date()){return jobs.filter(j=>j.stage!=='Closed'&&(j.stage==='Saved'||j.nextAction||j.suggestedUpdate||/Tailoring|Ready to apply/.test(j.stage)||isAdvancedStage(j.stage))).slice().sort((a,b)=>rank(b,now)-rank(a,now)||String(b.firstSeenAt||b.dateFound).localeCompare(String(a.firstSeenAt||a.dateFound))).slice(0,3);}
   function safeUrl(value){if(typeof value!=='string'||!value.trim()||!(/^(https?:\/\/|\/(?!\/)|#)/i.test(value.trim())))return '';try{const u=new URL(value.trim(),'https://waypoint-hq.netlify.app');return ['https:','http:'].includes(u.protocol)?u.href:'';}catch{return '';}}
   function freshness(job,now=new Date()){const t=date(job.firstSeenAt);if(!t)return {label:job.dateFound?'Logged '+job.dateFound:'Discovery date unknown',kind:'muted'}; const age=Math.max(0,Math.floor((now-t)/3600000));return {label:age<1?'First seen this hour':age<24?'First seen '+age+'h ago':'First seen '+Math.floor(age/24)+'d ago',kind:age<24?'fresh':'muted'};}
+  // Freshness and the most recent error are independent. A failed retry
+  // need not invalidate a successful read from the last two hours.
+  function freshSource(source,now=new Date()) {
+    const last=date(source['Last Success']);
+    return !!(source.Enabled && last && last<=now && now-last<=7200000);
+  }
   function sourceHealth(source,now=new Date()) { if(!source.Enabled)return {kind:'muted',label:'Paused'};const last=date(source['Last Success']);if(!last)return {kind:'partial',label:'Not yet verified'};if(last>now)return {kind:'partial',label:'Check source timestamp'};if(source['Last Error'])return {kind:'partial',label:'Latest read failed'};return now-last>7200000?{kind:'partial',label:'Read overdue'}:{kind:'ready',label:'Recently read'}; }
-  const preparationStages = new Set(['Pursue', 'Tailoring', 'Tailoring–in review', 'Ready to apply']);
+  const preparationStages = new Set(['Pursue', 'Tailoring', 'Ready to apply']);
   function opportunityMatches(job, view) {
     if (job.stage === 'Closed') return false;
     const submitted = job.stage === 'Applied' || isAdvancedStage(job.stage);
-    const preparing = preparationStages.has(job.stage);
+    const preparing = preparationStages.has(canonicalStage(job.stage));
     // The Pursue checkbox can queue research without advancing a Saved role.
     const deciding = job.stage === 'Saved';
     if (view === 'decide') return deciding;
     if (view === 'applied') return submitted;
     if (view === 'preparing') return preparing;
+    if (view === 'ready') return deciding && research(job) === 'Ready';
+    if (view === 'replies') return !!job.suggestedUpdate?.trim();
     if (view === 'research') return (deciding || preparing) && research(job) !== 'Ready';
     return view === 'active';
   }
@@ -66,12 +98,34 @@
   }
   function inPostReview(post, currentStage) {
     if ((currentStage || post.stage) === 'Closed' || post.decision === 'Close') return false;
-    return post.state !== 'Ignored' || post.decision === 'Pursue';
+    // A processed lead that became an opportunity is represented by the tracked row.
+    if (post.decision === 'Pursue') return true;
+    return post.state !== 'Ignored' && post.state !== 'Processed';
   }
   function postRows(items, length, history, now = new Date()) {
     if (length) return recentPosts(items,length,now);
     if (history) return items.slice().sort(newestFirst);
     return items.filter(p=>p.kind==='lead' && p.state==='New' && p.decision!=='Close').sort(newestFirst);
   }
-  return {isInterviewStage,isAdvancedStage,postRows,inPostReview,stages,date,localDate,days,due,urgent,research,rank,shortlist,safeUrl,freshness,sourceHealth,opportunityMatches,opportunityRows,discoveryDay,windowStart,recentPosts};
+  function sourceKeys(key) {
+    return String(key||'').split(/[\s|,;]+/).filter(Boolean).map(token=>{
+      const uuid=token.match(/(?:^|:)([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})$/i);
+      return uuid ? uuid[1].toLowerCase() : token.replace(/^.*:/,s=>s.toLowerCase());
+    });
+  }
+  // Mark exact overlaps without hiding either record's score, history or decisions.
+  function repeatedRecords(rows) {
+    const seen=new Map(), repeated=new Set();
+    for(const row of rows) {
+      if(!row.company || !row.role)continue;
+      for(const key of sourceKeys(row.jobKey || row.sourceKey)) {
+        const id=JSON.stringify([row.company.trim().toLowerCase(),row.role.trim().toLowerCase(),key]);
+        const prior=seen.get(id);
+        if(prior && prior!==row){ repeated.add(prior); repeated.add(row); }
+        else seen.set(id,row);
+      }
+    }
+    return repeated;
+  }
+  return {canonicalStage,sourceKeys,repeatedRecords,isInterviewStage,isAdvancedStage,postRows,inPostReview,stages,date,localDate,days,due,urgent,research,rank,shortlist,safeUrl,freshness,freshSource,sourceHealth,opportunityMatches,opportunityRows,discoveryDay,windowStart,recentPosts};
 });

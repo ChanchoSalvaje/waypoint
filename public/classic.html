@@ -12,6 +12,7 @@
 <link rel="stylesheet" href="/notes-timeline.css">
 <script src="/notes-timeline.js"></script>
 <script src="/fit-read.js"></script>
+<script src="/waypoint-model.js"></script>
 </head>
 <body>
 
@@ -205,7 +206,7 @@ function showLoadError(msg){
   document.getElementById("list").innerHTML="";
 }
 
-var STAGE_ORDER = ["Saved","Tailoring","Ready to apply","Applied","Screening","Interviewing","Offer","Closed"];
+var STAGE_ORDER = Waypoint.stages;
 var STAGE_CLASS = {Saved:"st-saved",Tailoring:"st-tailoring","Ready to apply":"st-ready",Applied:"st-applied",Screening:"st-screening",Interviewing:"st-interviewing",Offer:"st-offer",Closed:"st-closed"};
 function esc(s){ return (s||"").replace(/[&<>"]/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;"}[c];}); }
 
@@ -256,15 +257,14 @@ function renderDashboard(){
   var active=jobs.filter(function(j){return !isClosed(j);});
   var showClosed=document.getElementById("closedToggle").classList.contains("on");
 
-  document.getElementById("dash-sub").textContent=active.length+" active opportunities · "+jobs.filter(isClosed).length+" closed";
+  document.getElementById("dash-sub").textContent=active.length+" active records · "+jobs.filter(isClosed).length+" closed";
 
-  var counts={};
-  STAGE_ORDER.forEach(function(s){counts[s]=jobs.filter(function(j){return j.stage===s;}).length;});
-  var inProcess=active.filter(function(j){return ["Applied","Screening","Interviewing","Offer"].indexOf(j.stage)>=0;}).length;
+  var inProcess=active.filter(function(j){return Waypoint.opportunityMatches(j,'applied');}).length;
+  var interviewing=active.filter(function(j){return Waypoint.isInterviewStage(j.stage);}).length;
   var needPrep=active.filter(function(j){return !hasPrep(j);}).length;
   document.getElementById("tiles").innerHTML=
     tile("Active",active.length)+tile("In process",inProcess)+
-    tile("Interviewing",counts["Interviewing"]+counts["Screening"])+tile("Need prep",needPrep);
+    tile("Interviewing",interviewing)+tile("Need prep",needPrep);
 
   var na=active.filter(function(j){return j.nextAction;})
     .sort(function(a,b){return (a.nextActionDate||"9999").localeCompare(b.nextActionDate||"9999");});
@@ -277,7 +277,7 @@ function renderDashboard(){
   }).join("") : '<div style="padding:16px" class="empty">No next actions set yet.</div>';
 
   var rows=(showClosed?jobs:active).slice().sort(function(a,b){
-    var d=STAGE_ORDER.indexOf(a.stage)-STAGE_ORDER.indexOf(b.stage);
+    var d=STAGE_ORDER.indexOf(Waypoint.canonicalStage(a.stage))-STAGE_ORDER.indexOf(Waypoint.canonicalStage(b.stage));
     return d!==0?d:(b.fit||0)-(a.fit||0);
   });
   document.getElementById("list").innerHTML=rows.map(oppRow).join("");
@@ -683,7 +683,7 @@ function helpDot(kind){
   return '<span class="help" role="button" tabindex="0" aria-label="Score legend">?<span class="help-pop">'+pop+'</span></span>';
 }
 function stageBadge(j){
-  return '<span class="pill-s '+(STAGE_CLASS[j.stage]||"s-slate")+'">'+esc(j.stage||"—")+'</span>';
+  return '<span class="pill-s '+(STAGE_CLASS[Waypoint.canonicalStage(j.stage)]||"s-slate")+'">'+esc(j.stage||"—")+'</span>';
 }
 function excitementControl(j){
   var cur=j.excitement||0, out='<span class="pips">';
@@ -719,14 +719,14 @@ function detailLinks(j){
 function nextStepBand(j){
   var val=(j.nextAction||"").trim();
   var isDefault=!val;
-  var shown=val||NEXT_DEFAULTS[j.stage]||"No suggested step for this stage.";
+  var shown=val||NEXT_DEFAULTS[Waypoint.canonicalStage(j.stage)]||"No suggested step for this stage.";
   return '<section class="callout">'+
     '<div class="callout-head"><span class="callout__label">Recommended next step</span>'+
       '<button class="link-btn" type="button" onclick="toggleNextEdit()">Edit</button></div>'+
     '<p id="nextstep-view"'+(isDefault?' class="ns-default"':'')+'>'+esc(shown)+
       (isDefault?'<span class="ns-tag">Suggested from stage — not saved until you edit</span>':"")+'</p>'+
     '<div id="nextstep-edit" class="hidden">'+
-      '<textarea id="nextstep-input" rows="2" placeholder="'+esc(NEXT_DEFAULTS[j.stage]||"Describe the next action…")+'">'+esc(val)+'</textarea>'+
+      '<textarea id="nextstep-input" rows="2" placeholder="'+esc(NEXT_DEFAULTS[Waypoint.canonicalStage(j.stage)]||"Describe the next action…")+'">'+esc(val)+'</textarea>'+
       '<div class="edit-actions">'+
         '<button class="btn-green" id="nextstep-save" onclick="saveNextAction(\''+j.id+'\')">Save next action</button>'+
         '<button class="link-btn" type="button" onclick="toggleNextEdit()">Cancel</button>'+
@@ -835,7 +835,10 @@ function prepDossier(p){
     '</div>';
 }
 function statusActivity(j){
-  var opts=STAGE_ORDER.map(function(s){return '<option value="'+esc(s)+'"'+(s===j.stage?" selected":"")+'>'+esc(s)+'</option>';}).join("");
+  // Keep legacy stages visible without adding them to the writable stage list.
+  var current=Waypoint.canonicalStage(j.stage);
+  var opts=STAGE_ORDER.map(function(s){return '<option value="'+esc(s)+'"'+(s===current?" selected":"")+'>'+esc(s)+'</option>';}).join("");
+  if(!STAGE_ORDER.includes(current)) opts='<option selected disabled>'+esc(j.stage||"Stage unknown")+'</option>'+opts;
   return '<section class="card edit-card"><h2>Status &amp; activity</h2>'+
     '<label class="fld" for="edit-stage">Stage</label>'+
     '<select id="edit-stage" onchange="saveStage(\''+j.id+'\')">'+opts+'</select>'+
@@ -954,33 +957,29 @@ function todayIsoAZ(){
   var p={}; for(var i=0;i<parts.length;i++){ p[parts[i].type]=parts[i].value; }
   return p.year+"-"+p.month+"-"+p.day;
 }
-function todayIsNew(j){ return !!j.dateFound && j.dateFound===todayIsoAZ(); }
+function todayIsNew(j){ return Waypoint.discoveryDay(j)===todayIsoAZ(); }
 
 /* Saved only, newest first. Undated rows sort last rather than jumping the queue. */
 function todayJobs(){
   return getJobs().filter(function(j){ return j.stage==="Saved"; })
     .slice().sort(function(a,b){
-      var d=(b.dateFound||"").localeCompare(a.dateFound||"");
+      var d=Waypoint.discoveryDay(b).localeCompare(Waypoint.discoveryDay(a));
       return d!==0 ? d : (b.fit||0)-(a.fit||0);
     });
 }
 
-/* The logged date — when the mine found this row — as a plain calendar date.
+/* Use the Arizona observation date first, then the original Date Found prefix.
    dateFound arrives as "YYYY-MM-DD" (sliced from a UTC timestamp), so we anchor it
    at UTC NOON before formatting in Arizona time. Formatting the bare string would
    parse as UTC midnight and render as the PREVIOUS day anywhere west of Greenwich;
    noon leaves no room for the offset to cross a date boundary. The year appears
    only when it isn't the current one.
 
-   FUTURE — posted date: deliberately not shown. Opportunities has no posted /
-   publication-date field; its only dates (Date Found, Date Applied, Next Action By,
-   Next Action Date) all record OUR activity, not the employer's. A real "Posted"
-   line would first require capturing the date at mine time from the ATS / job-board
-   payload and storing it in a new Airtable field. Until that data is captured there
-   is nothing honest to render here, so nothing is rendered. */
+   Employer publication dates are independent of discovery. */
 function todayLoggedLabel(j){
-  if(!j.dateFound) return "";                          // no data — say nothing rather than guess
-  var p=j.dateFound.split("-");
+  var logged=Waypoint.discoveryDay(j);
+  if(!logged) return "";
+  var p=logged.split("-");
   var d=new Date(Date.UTC(+p[0], +p[1]-1, +p[2], 12)); // UTC noon → same calendar day in Phoenix
   var opts={timeZone:"America/Phoenix", month:"short", day:"numeric"};
   if(p[0]!==todayIsoAZ().slice(0,4)) opts.year="numeric";
