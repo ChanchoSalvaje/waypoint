@@ -46,6 +46,10 @@ function restoreSQL(snapshot){
  'grant usage,select on sequence public.waypoint_audit_id_seq to service_role;',
  "select setval('public.waypoint_audit_id_seq',greatest(coalesce((select max(id) from public.waypoint_audit),0),1),exists(select 1 from public.waypoint_audit));",
  'grant execute on function public.waypoint_patch_record(text,text,jsonb,jsonb),public.waypoint_backup_snapshot() to service_role;');
+ if(snapshot.schema.some(t=>t.name==='public.waypoint_backup_events')){
+  sql.push('revoke all on public.waypoint_backup_events from service_role;',
+   'grant select,insert on public.waypoint_backup_events to service_role;');
+ }
  if(snapshot.functions.some(fn=>fn.identity==='public.waypoint_backup_export(text,integer)'))
   sql.push('grant execute on function public.waypoint_backup_export(text,integer) to service_role;');
  for(const table of snapshot.schema)for(const trigger of table.triggers||[])sql.push(trigger+';');
