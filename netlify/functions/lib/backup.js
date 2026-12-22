@@ -1,4 +1,4 @@
-const {sealPaged,unseal,hash}=require('../../../scripts/backup/archive.cjs');
+const {sealPaged,unsealPaged,hash}=require('../../../scripts/backup/archive.cjs');
 const policy=require('../../../config/backup-policy.json');
 const {randomUUID}=require('node:crypto');
 function health(latest,lastAttempt,now=Date.now()){
@@ -54,7 +54,7 @@ async function run({store,readSnapshot,key,spendBlock,now=()=>new Date()}){
    const bytes=await store.get(source.key,{type:'arrayBuffer'});
    if(!bytes||bytes.byteLength!==source.bytes||hash(Buffer.from(bytes))!==source.sha256)
     throw Error('Previous archive verification failed.');
-   previous=unseal(bytes,key).snapshot;
+   previous=(await unsealPaged(bytes,key)).snapshot;
   }
   phase='export';
   const before=transferBytes;
@@ -76,7 +76,7 @@ async function run({store,readSnapshot,key,spendBlock,now=()=>new Date()}){
   phase='readback';
   const readback=await store.get(object,{type:'arrayBuffer'});transferBytes+=archive.length;
   if(!readback||hash(Buffer.from(readback))!==sha256)throw Error('Uploaded archive checksum mismatch.');
-  const restored=unseal(readback,key);
+  const restored=await unsealPaged(readback,key);
   phase='receipt';
   const verifiedRows=Object.fromEntries(Object.entries(restored.manifest.checksums).map(([table,v])=>[table,v.rows]));
   const receipt={verified:true,paged,verifiedRows,capturedAt:restored.manifest.capturedAt,bytes:archive.length,sha256};

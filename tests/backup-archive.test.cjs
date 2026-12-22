@@ -23,3 +23,15 @@ test('restore SQL retains JSON null provenance values rather than converting the
  const data={schema:[{name:'waypoint_migration.cell_values',create:'create table waypoint_migration.cell_values (export_id uuid,row_number integer,field_id text,value jsonb not null);',rls:true,constraints:[],indexes:[],triggers:[],policies:[]}],functions:[],data:{'waypoint_migration.cell_values':[{export_id:'00000000-0000-0000-0000-000000000001',row_number:1,field_id:'fld00000000000001',value:null}]}};
  const sql=restoreSQL(data);assert.match(sql,/r->'value'/);assert.match(sql,/jsonb_array_elements/);assert.ok(!sql.includes('from jsonb_populate_recordset(null::"waypoint_migration"."cell_values"'));
 });
+
+test('bounded verification agrees with the standard offline restore for multiple groups',async()=>{
+ const {sealPaged,unsealPaged}=require('../scripts/backup/archive.cjs'),key='ab'.repeat(32);
+ const source=snapshot();
+ source.data['public.waypoint_audit']=Array.from({length:230},(_,i)=>({id:i,notes:'Exact 😀\nrow, ["]\r\n'.repeat(80)}));
+ source.schema.push({name:'public.waypoint_audit'});
+ const {archive}=await sealPaged(source,key);
+ assert.deepEqual((await unsealPaged(archive,key)).snapshot,source);
+ assert.deepEqual(unseal(archive,key).snapshot,source);
+ archive[50]^=1;
+ await assert.rejects(unsealPaged(archive,key));
+});
