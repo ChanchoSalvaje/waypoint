@@ -90,3 +90,22 @@ test('review excludes screened-out and closed rows while honoring a personal pur
   assert.equal(M.inPostReview({stage:'Closed'}), false);
   assert.equal(M.inPostReview({state:'New'}), true);
 });
+
+test('Applications shows both interview labels without changing stored stages', () => {
+  const jobs = ['Applied', 'Screening', 'Interview', 'Interviewing', 'Offer',
+    'Saved', 'Tailoring', 'Ready to apply', 'Closed', 'Interview requested']
+    .map(stage => ({ id: stage, stage, company: 'Example' }));
+  jobs[2].company = 'Demo Health';
+  jobs[5].suggestedUpdate = 'TYPE: interview';
+  jobs[8].furthestReached = 'Interview';
+  const rows = (query = '') => M.opportunityRows(jobs, { view: 'applied', query, sort: 'newest' });
+  assert.deepEqual(rows().map(j => j.id).sort(), ['Applied', 'Interview', 'Interviewing', 'Offer', 'Screening']);
+  assert.deepEqual(rows('demo health').map(j => j.stage), ['Interview']);
+  assert.equal(jobs.filter(j => M.opportunityMatches(j, 'applied')).length, 5);
+  for (const job of jobs.slice(2, 4)) {
+    assert.ok(M.opportunityMatches(job, 'active'));
+    for (const view of ['decide', 'preparing', 'research']) assert.ok(!M.opportunityMatches(job, view));
+    assert.ok(M.shortlist([job]).includes(job));
+  }
+  assert.equal(M.rank(jobs[2]), M.rank(jobs[3]));
+});

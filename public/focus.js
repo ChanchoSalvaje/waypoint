@@ -52,9 +52,8 @@ function card(j){const state=M.research(j),fresh=M.freshness(j);
 }
 function render(){const active=jobs.filter(j=>M.opportunityMatches(j,'active')&&!screened(j)),decide=active.filter(j=>M.opportunityMatches(j,'decide')),research=decide.filter(j=>M.research(j)==='Ready'),replies=active.filter(j=>j.suggestedUpdate),applied=active.filter(j=>M.opportunityMatches(j,'applied'));
  $('stats').innerHTML=[[decide.length,'awaiting a decision'],[research.length,'decision briefs ready'],[replies.length,'reply updates to review'],[applied.length,'applications in motion']].map(([n,s])=>`<div class="stat"><b>${n}</b><span>${s}</span></div>`).join('');
- const applications = active.filter(job => M.opportunityMatches(job,'applied'));
- const priority = M.shortlist(applications).find(job => M.urgent(job) || ['Interviewing','Screening','Offer'].includes(job.stage));
- const prep = priority && (priority.stage==='Interviewing'||/TYPE:\s*interview/i.test(priority.suggestedUpdate||'')) && (priority.prep?.likely||priority.prep?.questions);
+ const priority = M.shortlist(applied).find(job => M.urgent(job) || M.isAdvancedStage(job.stage));
+ const prep = priority && (M.isInterviewStage(priority.stage)||/TYPE:\s*interview/i.test(priority.suggestedUpdate||'')) && (priority.prep?.likely||priority.prep?.questions);
  $('priority-action').innerHTML = priority ? `<article class="priority-panel"><div class="priority-copy"><div class="priority-meta"><small>${prep?'Interview preparation':'Application follow-up'}</small>${fitBadge(priority)}</div><h2>${esc(priority.company)}</h2><b>${esc(priority.role)}</b><p>${esc(short(priority.decisionBrief||priority.nextAction||priority.fitRead,245))}</p><button class="quiet" data-review="${esc(priority.id)}" data-section="${prep?'prep':'brief'}">${prep?'Open interview prep':'Review next step'} →</button></div><img class="priority-art" src="/catalina-sunset.webp" alt="" width="1400" height="467"></article>` : '';
  renderPicks(decide);
  const follow=active.filter(j=>j.id!==priority?.id && (j.suggestedUpdate||j.nextAction)).sort((a,b)=>M.rank(b)-M.rank(a));
