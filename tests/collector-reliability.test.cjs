@@ -217,3 +217,25 @@ test('repeatedly throttled board recovers last with a quiet window',async()=>{
   assert.ok(calls.indexOf('A')>calls.indexOf('B'));
   assert.equal(f.waits[0],90000);
 });
+
+test('persistent rate limits receive a longer quiet window and only one eligible read',async()=>{
+  const calls=[];
+  const f=pacedFixture(async(p,id)=>{calls.push(id);return [job]});
+  f.sources[1].fields[S['Last Error']]='HTTP 429 [wd:5:1:1]';
+  await f.handler(event);
+  assert.deepEqual(calls.filter(id=>id==='A'),['A']);
+  assert.ok(calls.indexOf('A')>calls.indexOf('B'));
+  assert.equal(f.waits[0],180000);
+  assert.equal(JSON.parse(f.rows[schema.runs][0].fields[R.Details]).workday.recoveryQuietMs,180000);
+});
+test('no early recovery if a timer returns before the board deadline',async()=>{
+  const calls=[];
+  const f=pacedFixture(async(p,id)=>{calls.push(id);return [job]});
+  const until=Date.parse('2026-11-16T01:11:00Z');
+  f.sources[1].fields[S['Last Error']]='HTTP 429 [wd:5:'+until+':1]';
+  await f.handler(event);
+  assert.equal(f.waits[0],180000);
+  assert.ok(!calls.includes('A'));
+  assert.equal(f.sources[1].fields[S['Known Job IDs']],'["old"]');
+  assert.equal(f.sources[1].fields[S['Last Success']],undefined);
+});
