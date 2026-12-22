@@ -87,3 +87,24 @@ test('compressed and ordinary HTTP reads measure the transferred body and reject
   status=500;await assert.rejects(read('',0),/Export failed/);
  }
 });
+
+test('an existing verified v1 page seeds a standalone v2 backup with accounted transfer',async()=>{
+ const store=new Store(),source=snapshot();
+ const {sealPaged,unseal}=require('../scripts/backup/archive.cjs');
+ const {data,...header}=source;
+ const stamp='e'.repeat(64);
+ header.pages=Object.fromEntries(Object.entries(data).map(([name,rows])=>[name,rows.length?[{idx:0,total:rows.length,stamp}]:[]]));
+ const {archive,sha256}=await sealPaged({...source,pages:header.pages},key,'WPBK0001');
+ await store.set('archives/prior',archive,{metadata:{bytes:archive.length}});
+ await store.setJSON('receipts/prior',{verified:true,paged:true,capturedAt:source.capturedAt,bytes:archive.length,sha256});
+ const result=await run({...options(store),readSnapshot:({previous,charge})=>{
+   charge(100);
+   return require('../netlify/functions/lib/backup-export').assemble(async name=>{assert.equal(name,'');return header;},previous);
+ }});
+ const newest=[...store.rows.keys()].find(n=>n.endsWith('.wpbk')&&n.startsWith('archives/'));
+ assert.deepEqual(unseal(store.rows.get(newest).data,key).snapshot.data,source.data);
+ const status=health(await store.get('latest.json',{type:'json'}),await store.get('last-attempt.json',{type:'json'}),+instant);
+ assert.equal(status.format,'WPBK0002');
+ assert.equal(status.transferBytes,archive.length+100+result.bytes*2);
+ assert.equal(status.remainingTransferBytes,policy.maximumMonthlyTransferBytes-status.transferBytes);
+});
