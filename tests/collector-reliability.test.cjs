@@ -239,3 +239,13 @@ test('no early recovery if a timer returns before the board deadline',async()=>{
   assert.equal(f.sources[1].fields[S['Known Job IDs']],'["old"]');
   assert.equal(f.sources[1].fields[S['Last Success']],undefined);
 });
+test('Workiva isolated recovery requires due board and provider deadlines and inter-run quiet',()=>{
+ const now=Date.parse('2026-12-25T07:00:00Z'), row={id:'workiva',fields:{[S.Enabled]:true,[S.Provider]:'Workday',[S.Board]:'workiva.wd503:careers',[S['Last Error']]:`HTTP 429 [wd:6:${now-1}:${now-1}]`,[S['Last Attempt']]:new Date(now-86400000).toISOString()}};
+ const other={id:'other',fields:{[S.Provider]:'Workday',[S['Last Attempt']]:new Date(now-3600000).toISOString()}};
+ assert.equal(pace.isolatedWorkiva([row,other],S,now),row);
+ other.fields[S['Last Attempt']]=new Date(now-60000).toISOString();
+ assert.equal(pace.isolatedWorkiva([row,other],S,now),undefined);
+ other.fields[S['Last Attempt']]=new Date(now-3600000).toISOString();
+ other.fields[S['Last Error']]=`HTTP 429 [wd:1:1:${now+1}]`;
+ assert.equal(pace.isolatedWorkiva([row,other],S,now),undefined);
+});
