@@ -61,3 +61,21 @@ function recoveryGap(rows, S) {
 }
 module.exports.recentIds=recentIds;
 module.exports.recoveryGap=recoveryGap;
+
+// Workiva continued to throttle after the full three-minute end-of-batch quiet
+// period. Try at most one due recovery read at the beginning of a Workday
+// batch, but only after a verified 30-minute inter-run quiet window. If it
+// throttles again, the ordinary Retry-After/backoff stops subsequent reads.
+function isolatedWorkiva(rows, S, now) {
+  const wd=rows.filter(r=>r.fields[S.Provider]==='Workday');
+  const eligible=wd.filter(r=>r.fields[S.Enabled] &&
+    r.fields[S.Board]==='workiva.wd503:careers' &&
+    state(r.fields[S['Last Error']]).strike>=6);
+  if(eligible.length!==1) return undefined;
+  const row=eligible[0];
+  const last=Math.max(0,...wd.map(r=>Date.parse(r.fields[S['Last Attempt']])||0));
+  const until=Math.max(state(row.fields[S['Last Error']]).board,
+    ...wd.map(r=>state(r.fields[S['Last Error']]).provider));
+  return last>0 && now-last>=30*60000 && until<=now ? row : undefined;
+}
+module.exports.isolatedWorkiva=isolatedWorkiva;

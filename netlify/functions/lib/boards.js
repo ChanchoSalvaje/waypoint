@@ -1,7 +1,12 @@
 // Public job-board GET APIs and employer-published XML sitemaps only. No applications, scraping or credentials.
+const coursera = require('./clinch-coursera');
 const clean = value => String(value || '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/<[^>]*>/g, ' ').replace(/&amp;/g, '&').replace(/&nbsp;/g, ' ').replace(/[ \t]+/g, ' ').trim();
 const stamp = value => { if (value == null || value === '') return null; const d = new Date(value); return Number.isFinite(d.getTime()) ? d.toISOString() : null; };
 function boardUrl(provider, board) {
+  if (provider === 'Clinch') {
+    if (board !== 'coursera') throw Error('Unsupported Clinch board identifier.');
+    return coursera.endpoint;
+  }
   if (provider === 'Workday') {
     const match = /^([a-z0-9-]+\.wd\d{1,3}):([a-zA-Z0-9_-]{1,100})$/.exec(board);
     if (!match) throw new Error('Invalid Workday board identifier.');
@@ -82,6 +87,7 @@ function usListings(board, data, offset) {
 }
 async function fetchBoard(provider, board, fetcher = fetch) {
   let url = boardUrl(provider, board), data, jobs = [], seen = new Set();
+  if (provider === 'Clinch') return coursera.fetchCoursera(fetcher);
   const budget = AbortSignal.timeout(45000);
   for (let page = 0; page < 100; page++) {
     const response = await fetcher(url, { signal: AbortSignal.any([budget, AbortSignal.timeout(20000)]), redirect:'error', headers: { Accept: provider === 'Workday' ? 'application/xml' : 'application/json', 'User-Agent': 'Waypoint/2 (personal career research)' } });
