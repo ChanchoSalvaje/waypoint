@@ -46,13 +46,21 @@ function createHandler(deps = {}) {
     // Absolute provider and tenant deadlines still gate every request.
     const recovering = row => pacing.state(row.fields[S['Last Error']]).strike >= 2;
     workday.sort((a,b)=>Number(recovering(a))-Number(recovering(b)));
-    for (const row of workday) batches.push([row]);
+    const isolated = pacing.isolatedWorkiva(sources,S,+clock());
+    if (isolated) batches.push([isolated]);
+    const requiresIsolation = row => row.fields[S.Board]==='workiva.wd503:careers' && pacing.state(row.fields[S['Last Error']]).strike>=6;
+    for (const row of workday) if(row!==isolated && !requiresIsolation(row)) batches.push([row]);
     if (trial) batches.push([trial]);
     const cooldown = r => pacing.state(r.fields[S['Last Error']]);
     let blockedUntil = Math.max(0,...sources.filter(wd).map(r=>cooldown(r).provider));
     let lastEnd = 0, clean = true;
     const gap=pacing.recoveryGap(workday,S);
-    const policy = {version:3, gapMs:gap, limitedWindows:[], active:workday.length, attempted:0, deferred:0, trial:null};
+    const policy = {version:4, isolatedWorkiva:isolated ? isolated.id : null, gapMs:gap, limitedWindows:[], active:workday.length, attempted:0, deferred:0, trial:null};
+    for(const row of workday.filter(r=>requiresIsolation(r)&&r!==isolated)) {
+      policy.deferred++;
+      const until=Math.max(blockedUntil,cooldown(row).board);
+      failures.push(row.fields[S.Company]+': Workday isolated recovery deferred'+(until>+clock()?' until '+new Date(until).toISOString():' pending 30-minute quiet interval'));
+    }
     const wait = deps.sleep || (ms=>new Promise(resolve=>setTimeout(resolve,ms)));
     for (const batch of batches) {
       if (Date.now() > deadline) { failures.push("Runtime budget reached. Remaining boards were not checked."); break; }
