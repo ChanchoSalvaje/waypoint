@@ -48,3 +48,7 @@ test('history and active stay separate when a raw lead has a tracked alias',()=>
  assert.equal(Q.inbox([a],[j('alias','Saved')]).length,0);
  assert.equal(Q.inbox([a],[j('alias','Saved')],0,true).length,1);
 });
+test('confirmed meetings precede ordinary reminders while employer requests remain urgent',()=>{
+ const rows=Q.build([j('meeting','Interview'),j('reminder','Saved',{nextActionDate:'2026-05-20'}),j('request','Applied')],[{id:'meeting',group:'prep',label:'Interview confirmed'},{id:'request',group:'request',label:'Review a request'}],now);
+ assert.deepEqual(Q.list(rows,{lens:'hour'},now).map(r=>r.job.id),['request','meeting','reminder']);
+});

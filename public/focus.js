@@ -187,7 +187,7 @@ function rememberPosition(){
  }catch{}
 }
 function restorePosition(){
- if(!visited||restored||preview)return;
+ if(!visited||restored||preview||document.body.dataset.view!=='opportunities')return;
  restored=true;
  let p;try{p=JSON.parse(sessionStorage.getItem(storageKey));}catch{}
  if(!p||p.stage!==queueStage)return;
@@ -201,7 +201,8 @@ function queueRow(r,repeated){
  const money=String(j.comp||'').match(/\$[\d,]+(?:\.\d+)?\s*(?:[–—-]|to)\s*\$[\d,]+(?:\.\d+)?/i);
  const pay=money?money[0]+' '+(/hour|\/hr/i.test(j.comp)?'hourly':''):short(j.comp,42);
  const meta=[pay||'Pay unverified',short(j.workMode,32)].filter(Boolean).join(' · ');
- const flag=r.deadline?'Apply by '+r.closing:r.link?.date?contactDate(r.link.date):M.freshness(j).label;
+ const flag=r.deadline?'Deadline · '+contactDate(r.closing):r.link?.date?contactDate(r.link.date):
+   r.urgent&&j.nextActionDate?'Review · '+contactDate(j.nextActionDate.slice(0,10)):M.freshness(j).label;
  const stage=M.canonicalStage(j.stage);
  const tone=r.interview?'interview':M.opportunityMatches(j,'applied')?'applied':r.action.choice==='Verify first'?'verify':'other';
  const section=$('lens').value==='stability'?'employer':r.section;
@@ -257,6 +258,7 @@ function renderOpportunities(){
  const rows=Q.list(items,{stage:queueStage,lens,query,action:$('move-filter').value,route:$('contact-filter').value,
    period:Number($('period').value),since,sort:$('opportunity-sort').value,reviewed},now);
  const repeated=M.repeatedRecords(items.map(r=>r.job));
+ if(selected&&document.body.dataset.view==='opportunities'&&!rows.some(r=>r.job.id===selected)&&!$('detail').hidden){selected=null;syncDetail();}
  const note={hour:'Up to three priorities in this list',fit:'Check the score basis before deciding',events:'Interviews and application deadlines within seven days',
   new:since?'First seen since '+tucsonDate(since,true):'First visit on this device. Your next visit will show newly seen roles.',
   stability:'Employer reviews or a recorded Strong rating. Verify team funding separately.',
@@ -401,16 +403,29 @@ function showHashView(){
   selected=null;
   showView(name);
   if(name==='opportunities'){
-   if(legacy)switchList('inbox');
+   if(legacy){restored=true;switchList('inbox');}
    if(lastRefresh){renderOpportunities();restorePosition();}
-   if(previous&&!legacy)window.scrollTo(0,listY);
+   if(previous&&!legacy&&listY)window.scrollTo(0,listY);
   }else if(previous)window.scrollTo(0,0);
- }else if(legacy)switchList('inbox');
+ }else if(legacy){restored=true;switchList('inbox');}
  syncDetail();
+}
+function roleAnchor(id){
+ if(narrow.matches||document.body.dataset.view!=='opportunities')return ()=>{};
+ const row=[...document.querySelectorAll('.queue-row')].find(el=>el.querySelector('[data-review]').dataset.review===id);
+ if(!row)return ()=>{};
+ const before=row.getBoundingClientRect().top;
+ return ()=>{
+  const top=document.querySelector('.queue-tools').getBoundingClientRect().bottom+8;
+  const current=row.getBoundingClientRect();
+  const goal=Math.max(top,Math.min(before,innerHeight-current.height-12));
+  if(current.top<top||current.bottom>innerHeight||before>0&&before<innerHeight)window.scrollBy(0,current.top-goal);
+ };
 }
 function review(id,section='brief',focus=true){
  if(!jobs.some(j=>j.id===id&&j.stage!=='Closed'))return;
- selected=id;detailTab=section;syncDetail();renderDetail();
+ const restore=focus&&selected!==id?roleAnchor(id):null;
+ selected=id;detailTab=section;syncDetail();renderDetail();restore?.();
  for(const el of document.querySelectorAll('.queue-row'))el.classList.toggle('chosen',el.querySelector('[data-review]').dataset.review===id);
  if(focus){
   $('detail').querySelector('[aria-selected="true"]')?.focus({preventScroll:true});
@@ -418,7 +433,7 @@ function review(id,section='brief',focus=true){
  }
 }
 function dismiss(){
- const id=selected;selected=null;syncDetail();
+ const id=selected,restore=roleAnchor(id);selected=null;syncDetail();restore();
  document.querySelector('.queue-row.chosen')?.classList.remove('chosen');
  const target=[...document.querySelectorAll('.view:not([hidden]) [data-review]')].find(el=>el.dataset.review===id&&el.getClientRects().length);
  target?.focus({preventScroll:true});
@@ -510,7 +525,7 @@ function renderDetail(){const j=jobs.find(j=>j.id===selected);
  if(detailTab==='prep')body=`<section id="rehearsal" aria-label="Career evidence">${preview?'':'Loading interview evidence…'}</section>${j.prep?.likely?'<h3>Earlier preparation</h3>'+prose(j.prep.likely):''}${j.prep?.questions?'<h3>Earlier questions</h3>'+prose(j.prep.questions):''}`;
  if(detailTab==='contacts')body=`<h3>${esc(contactPath(j).choice)}</h3><p class="inline-notice">Check prior replies and referrals before writing. Confirm the recipient and professional address separately.</p>${prose(j.contactResearch||j.contactReferral||'Contact research is queued. We will look for a named recruiter, a source-backed likely manager, and a genuine referral path. An executive title alone does not establish hiring responsibility.')}<div class="detail-links">${link('https://hunter.io/email-finder','Find a work email in Hunter','quiet')}</div><p class="inline-notice">Use a verified company domain and a named person. A guessed or accept-all address remains uncertain.</p>${ops?.hunterConfigured?'<form id="hunter-form" class="hunter-form"><label>Company domain<input name="domain" placeholder="company.com" required></label><label>First name<input name="firstName" required></label><label>Last name<input name="lastName" required></label><button class="quiet" type="submit">Look up in Hunter (uses account credits)</button></form><div id="hunter-result"></div>':''}<h3>Outreach package</h3>${j.outreach?prose(j.outreach):'<p class="inline-notice">A short personal note and tailored application materials can be prepared once the role and recipient are verified. Nothing is sent automatically.</p>'}`;
  if(detailTab==='history')body=`<h3>Next action</h3>${prose(j.nextAction||'No next action recorded.')}<h3>Activity &amp; source history</h3>${prose(j.notes||'No activity recorded.')}`;
- $('detail').innerHTML=`<div class="detail-head"><button class="panel-dismiss" aria-label="Close details" data-dismiss-detail>×</button><div class="company">${esc(j.company)}<span class="stage-label">${esc(j.stage)}</span>${fitBadge(j)}</div><h2>${esc(j.role)}</h2><div class="meta"><span>${esc(j.comp||'Compensation needs checking')}</span><span>${esc(j.workMode)}</span></div></div><div class="detail-tabs" role="tablist" aria-label="Opportunity sections">${tabs.map(t=>`<button role="tab" tabindex="${t===detailTab?0:-1}" aria-selected="${t===detailTab}" class="${t===detailTab?'active':''}" data-detail-tab="${t}">${{brief:'Overview',qualifications:'Qualifications',prep:'Interview prep',employer:'Employer',contacts:'Relationships',history:'History'}[t]}</button>`).join('')}</div><div class="detail-body">${connectionNote(j)}${body}</div><div class="detail-controls"><button class="primary-btn" data-pursue="${j.id}" ${preview?'disabled':''}>${j.pursue?'Pursuing ✓':'Pursue this role'}</button><button class="quiet" data-close="${j.id}" ${preview?'disabled':''}>Close</button>${link('/classic.html','Full tools','quiet')}</div>`;
+ $('detail').innerHTML=`<div class="detail-head"><button class="panel-dismiss" aria-label="Close details" data-dismiss-detail>×</button><div class="company">${esc(j.company)}<span class="stage-label">${esc(j.stage)}</span>${fitBadge(j)}</div><h2>${esc(j.role)}</h2><div class="meta"><span>${esc(j.comp||'Compensation needs checking')}</span><span>${esc(j.workMode)}</span></div></div><div class="detail-tabs" role="tablist" aria-label="Opportunity sections">${tabs.map(t=>`<button role="tab" tabindex="${t===detailTab?0:-1}" aria-selected="${t===detailTab}" class="${t===detailTab?'active':''}" data-detail-tab="${t}">${{brief:'Overview',qualifications:'Qualifications',prep:'Interview prep',employer:'Employer',contacts:'Relationships',history:'History'}[t]}</button>`).join('')}</div><div class="detail-body">${connectionNote(j)}${body}</div><div class="detail-controls"><button class="primary-btn" data-pursue="${esc(j.id)}" ${preview?'disabled':''}>${j.pursue?'Pursuing ✓':'Pursue this role'}</button><button class="quiet" data-close="${esc(j.id)}" ${preview?'disabled':''}>Close</button>${link('/classic.html','Full tools','quiet')}</div>`;
  if(detailTab==='prep')loadRehearsal(j.id,$('rehearsal'));
 }
 const pendingLeads=new Set();
