@@ -1,4 +1,5 @@
 const M=window.Waypoint,$=id=>document.getElementById(id);
+let contactEvidence=null,contactPlan=null;
 let backupStatus={state:'unavailable'};
 let jobs=[],ops=null,signals=[],posts=null,selected=null,detailTab='brief',closing=null,preview=false,opsError='',signalsError='',postsError='',lastRefresh=0;
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -13,7 +14,7 @@ async function readFeeds(){
  let blocked=null;
  // Read one feed at a time. A monthly block affects every feed, so stop rather
  // than issuing more calls that are guaranteed to fail.
- for(const path of ['/.netlify/functions/jobs?active=true','/.netlify/functions/operations','/.netlify/functions/signals','/.netlify/functions/new-posts']){
+ for(const path of ['/.netlify/functions/jobs?active=true&relationships=1','/.netlify/functions/operations','/.netlify/functions/signals','/.netlify/functions/new-posts']){
   if(blocked){results.push({status:'rejected',reason:blocked});continue;}
   try{results.push({status:'fulfilled',value:await get(path)});}
   catch(reason){results.push({status:'rejected',reason});if(reason.code==='AIRTABLE_MONTHLY_LIMIT')blocked=reason;}
@@ -25,8 +26,9 @@ async function load(){
  if(document.body.dataset.view==='results'&&lastRefresh)loadReport();
  $('refresh').disabled=true;$('load-error').hidden=true;$('data-status').textContent='Refreshing…';
  const results=await readFeeds();
+ contactEvidence=null;
  backupStatus=await fetch('/.netlify/functions/backup-status',{cache:'no-store'}).then(r=>r.json()).catch(()=>({state:'unavailable'}));
- if(results[0].status==='fulfilled'){const d=results[0].value;jobs=d.jobs||[];preview=!!d.preview;$('data-status').textContent=`Pipeline read ${new Date(d.asOf||Date.now()).toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit',timeZone:'America/Phoenix'})} Tucson time`;$('notice').hidden=!preview;$('notice').textContent='Review preview: a captured tracker snapshot. Changes are disabled here.';}
+ if(results[0].status==='fulfilled'){const d=results[0].value;jobs=d.jobs||[];preview=!!d.preview;contactEvidence=preview?null:d.relationships;$('data-status').textContent=`Pipeline read ${new Date(d.asOf||Date.now()).toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit',timeZone:'America/Phoenix'})} Tucson time`;$('notice').hidden=!preview;$('notice').textContent='Review preview: a captured tracker snapshot. Changes are disabled here.';}
  else{$('load-error').hidden=false;$('load-error').textContent=results[0].reason.message+' Previously loaded data, if any, may be stale.';$('data-status').textContent=results[0].reason.code==='AIRTABLE_MONTHLY_LIMIT'?'Tracker blocked · monthly API allowance exhausted':'Pipeline refresh failed';}
  if(results[1].status==='fulfilled'){ops=results[1].value;opsError='';}else{ops=null;opsError=results[1].reason.message;}
  if(results[2].status==='fulfilled'){signals=results[2].value.signals||[];signalsError='';}else{signals=[];signalsError=results[2].reason.message;}
@@ -50,11 +52,50 @@ function screened(j){return move(j).choice==='Pass'&&!j.pursue&&!j.suggestedUpda
 function card(j,repeated=false){const state=M.research(j),fresh=M.freshness(j);
  return `<article class="job-card ${selected===j.id?'selected':''}"><div class="job-top"><div class="company"><span class="avatar" aria-hidden="true">${esc(j.company.charAt(0))}</span>${esc(j.company)}</div>${fitBadge(j)}</div><h3>${esc(j.role)}</h3><div class="meta"><span>${esc(j.comp||'Pay needs checking')}</span><span>${esc(j.workMode||'Location needs checking')}</span></div>${move(j).choice?'<div class="move"><b>'+esc(move(j).choice)+'</b> '+esc(move(j).detail||'Review the brief')+'</div>':''}<p class="brief-preview">${esc(short(j.decisionBrief||j.fitRead||'A decision brief is queued. The existing score has not yet been checked against the full job description.'))}</p><div class="tagline">${repeated?'<span class="tag partial">Same posting on another record</span>':''}${j.recommendation?'<span class="tag partial">'+esc(j.recommendation)+'</span>':''}<span class="tag ${state==='Ready'?'ready':state==='Partial'||state==='Blocked'?'partial':''}">${esc(state==='Existing research'?'Existing research · date varies':'Research: '+state.toLowerCase())}</span><span class="tag ${fresh.kind}">${esc(fresh.label)}</span>${M.urgent(j)?'<span class="tag urgent">Needs attention</span>':''}<span class="tag">${esc(j.stage||'Stage unknown')}</span></div><div class="card-actions"><button class="text-btn" data-review="${j.id}" data-section="contacts">${esc(contactPath(j).choice)} →</button><button class="primary-btn" data-review="${j.id}">Review brief →</button><button class="quiet" data-pursue="${j.id}" ${preview?'disabled':''}>${j.pursue?'Pursuing ✓':'Pursue'}</button><button class="text-btn" data-close="${j.id}" ${preview?'disabled':''}>Close</button></div></article>`;
 }
+function contactDate(day){
+ return day?new Date(day+'T12:00:00Z').toLocaleDateString('en-US',{month:'short',day:'numeric',timeZone:'America/Phoenix'}):'';
+}
+function connectionNote(j){
+ const r=contactPlan?.find(x=>x.id===j.id);
+ if(!r)return '';
+ const badge= r.date? ' · '+contactDate(r.date):'';
+ return `<section class="rel-evidence"><strong>${esc(r.label+badge)}</strong><p>${esc(r.why)}</p>
+  ${r.checked?'<small>Reviewed '+esc(contactDate(r.checked))+' · Check for newer replies</small>':''}
+  ${r.url?link(r.url,'Source message · '+contactDate(r.day),'quiet'):''}</section>`;
+}
+function renderConnections(active,priority){
+ const host=$('relationships');
+ if(!host)return;
+ host.hidden=false;
+ contactPlan=window.Relationships?.plan(active,contactEvidence,M.localDate(),contactPath)||null;
+ const byId=new Map(active.map(j=>[j.id,j]));
+ // Keep the meeting itself in the existing priority panel.
+ const rows=(contactPlan||[]).filter(r=>r.group!=='prep'||r.id!==priority?.id);
+ const main=rows.filter(r=>!['hold','route','prep'].includes(r.group)).slice(0,3);
+ const more=rows.filter(r=>!main.includes(r));
+ const count=rows.filter(r=>['request','review','warm'].includes(r.group)).length;
+ $('rel-count').textContent=contactPlan?(count?count+' to review':'No urgent flags'):'';
+ function card(r){
+  const j=byId.get(r.id);
+  const when=r.date?contactDate(r.date):r.label;
+  return `<button type="button" class="rel-row rel-${esc(r.group)}" data-review="${esc(j.id)}" data-section="${esc(r.section)}">
+    <span class="rel-date">${esc(when)}</span><span class="rel-copy"><strong>${esc(j.company)}</strong>
+    <span>${esc(short(j.role,88))}</span><small>${r.date?esc(r.label)+' · ':''}${esc(r.why)}</small></span>
+    <span aria-hidden="true">→</span></button>`;
+ }
+ $('rel-list').innerHTML=main.map(card).join('')||'<p class="section-note">'+(contactPlan?
+  'No current request or scheduled check-in identified. Review pending proposals separately.':
+  'Relationship history unavailable. Check your correspondence before following up.')+'</p>';
+ $('rel-more').textContent='Other conversations and contact research ('+more.length+')';
+ $('rel-other').hidden=!more.length;
+ $('rel-extra').innerHTML=more.map(card).join('');
+}
 function render(){const active=jobs.filter(j=>M.opportunityMatches(j,'active')&&!screened(j)),decide=active.filter(j=>M.opportunityMatches(j,'decide')),research=active.filter(j=>M.opportunityMatches(j,'ready')),replies=active.filter(j=>M.opportunityMatches(j,'replies')),applied=active.filter(j=>M.opportunityMatches(j,'applied'));
  $('stats').innerHTML=[[decide.length,'awaiting a decision'],[research.length,'decision briefs ready'],[replies.length,'roles with reply updates'],[applied.length,'applications in motion']].map(([n,s])=>`<div class="stat"><b>${n}</b><span>${s}</span></div>`).join('');
  const priority = M.shortlist(applied).find(job => M.urgent(job) || M.isAdvancedStage(job.stage));
  const prep = priority && (M.isInterviewStage(priority.stage)||/TYPE:\s*interview/i.test(priority.suggestedUpdate||'')) && (priority.prep?.likely||priority.prep?.questions);
  $('priority-action').innerHTML = priority ? `<article class="priority-panel"><div class="priority-copy"><div class="priority-meta"><small>${prep?'Interview preparation':'Application follow-up'}</small>${fitBadge(priority)}</div><h2>${esc(priority.company)}</h2><b>${esc(priority.role)}</b><p>${esc(short(priority.decisionBrief||priority.nextAction||priority.fitRead,245))}</p><button class="quiet" data-review="${esc(priority.id)}" data-section="${prep?'prep':'brief'}">${prep?'Open interview prep':'Review next step'} →</button></div><img class="priority-art" src="/catalina-sunset.webp" alt="" width="1400" height="467"></article>` : '';
+ renderConnections(active,priority);
  renderPicks(decide);
  const follow=active.filter(j=>j.id!==priority?.id && (j.suggestedUpdate||j.nextAction)).sort((a,b)=>M.rank(b)-M.rank(a));
  $('follow-count').textContent='('+follow.length+')';
@@ -297,7 +338,7 @@ function renderDetail(){const j=jobs.find(j=>j.id===selected);
  if(detailTab==='prep')body=`<section id="rehearsal" aria-label="Career evidence">${preview?'':'Loading interview evidence…'}</section>${j.prep?.likely?'<h3>Earlier preparation</h3>'+prose(j.prep.likely):''}${j.prep?.questions?'<h3>Earlier questions</h3>'+prose(j.prep.questions):''}`;
  if(detailTab==='contacts')body=`<h3>${esc(contactPath(j).choice)}</h3><p class="inline-notice">Check prior replies and referrals before writing. Confirm the recipient and professional address separately.</p>${prose(j.contactResearch||j.contactReferral||'Contact research is queued. We will look for a named recruiter, a source-backed likely manager, and a genuine referral path. An executive title alone does not establish hiring responsibility.')}<div class="detail-links">${link('https://hunter.io/email-finder','Find a work email in Hunter','quiet')}</div><p class="inline-notice">Use a verified company domain and a named person. A guessed or accept-all address remains uncertain.</p>${ops?.hunterConfigured?'<form id="hunter-form" class="hunter-form"><label>Company domain<input name="domain" placeholder="company.com" required></label><label>First name<input name="firstName" required></label><label>Last name<input name="lastName" required></label><button class="quiet" type="submit">Look up in Hunter (uses account credits)</button></form><div id="hunter-result"></div>':''}<h3>Outreach package</h3>${j.outreach?prose(j.outreach):'<p class="inline-notice">A short personal note and tailored application materials can be prepared once the role and recipient are verified. Nothing is sent automatically.</p>'}`;
  if(detailTab==='history')body=`<h3>Next action</h3>${prose(j.nextAction||'No next action recorded.')}<h3>Activity &amp; source history</h3>${prose(j.notes||'No activity recorded.')}`;
- $('detail').innerHTML=`<div class="detail-head"><button class="panel-dismiss" aria-label="Close details" data-dismiss-detail>×</button><div class="company">${esc(j.company)}<span class="stage-label">${esc(j.stage)}</span>${fitBadge(j)}</div><h2>${esc(j.role)}</h2><div class="meta"><span>${esc(j.comp||'Compensation needs checking')}</span><span>${esc(j.workMode)}</span></div></div><div class="detail-tabs" role="tablist" aria-label="Opportunity sections">${tabs.map(t=>`<button role="tab" aria-selected="${t===detailTab}" class="${t===detailTab?'active':''}" data-detail-tab="${t}">${{brief:'Role brief',prep:'Interview prep',contacts:'Contact path',history:'History'}[t]}</button>`).join('')}</div><div class="detail-body">${body}</div><div class="detail-controls"><button class="primary-btn" data-pursue="${j.id}" ${preview?'disabled':''}>${j.pursue?'Pursuing ✓':'Pursue this role'}</button><button class="quiet" data-close="${j.id}" ${preview?'disabled':''}>Close</button>${link('/classic.html','Full tools','quiet')}</div>`;
+ $('detail').innerHTML=`<div class="detail-head"><button class="panel-dismiss" aria-label="Close details" data-dismiss-detail>×</button><div class="company">${esc(j.company)}<span class="stage-label">${esc(j.stage)}</span>${fitBadge(j)}</div><h2>${esc(j.role)}</h2><div class="meta"><span>${esc(j.comp||'Compensation needs checking')}</span><span>${esc(j.workMode)}</span></div></div><div class="detail-tabs" role="tablist" aria-label="Opportunity sections">${tabs.map(t=>`<button role="tab" aria-selected="${t===detailTab}" class="${t===detailTab?'active':''}" data-detail-tab="${t}">${{brief:'Role brief',prep:'Interview prep',contacts:'Contact path',history:'History'}[t]}</button>`).join('')}</div><div class="detail-body">${connectionNote(j)}${body}</div><div class="detail-controls"><button class="primary-btn" data-pursue="${j.id}" ${preview?'disabled':''}>${j.pursue?'Pursuing ✓':'Pursue this role'}</button><button class="quiet" data-close="${j.id}" ${preview?'disabled':''}>Close</button>${link('/classic.html','Full tools','quiet')}</div>`;
  if(detailTab==='prep')loadRehearsal(j.id,$('rehearsal'));
 }
 const pendingLeads=new Set();
