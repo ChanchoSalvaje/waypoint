@@ -56,3 +56,9 @@ Apply supabase/backup-health.sql once as a transaction on the private database w
 The existing hourly check reads the backup field of waypoint_health.monitor(). The morning brief also reads waypoint_health.backup_status() independently. Missing evidence after the daily grace period is actionable, even if a prior archive is less than 36 hours old. Report failed or skipped runs, a disabled launcher, stale copies, unreadable status, or a start without completion after ten minutes. A verified copy outside the scheduled window can restore coverage while leaving automated execution unconfirmed. Never treat dispatch, a manual check or a successful database request as a verified scheduled backup.
 
 Run tests/backup-health.sql in a rollback-only transaction. The scenarios use future timestamps for isolated decisions and leave no test events.
+
+### Service-only sparse export
+
+Apply supabase/backup-v2.sql atomically after the original export and event ledger are present. Require the complete private evidence schema. The first capture can reuse authenticated legacy pages. Later captures reuse records by primary key, transaction ID, tuple position and relation file only. Changed tuples must match inventory before sealing. Evidence is read in full with the inventory. The independently decryptable WPBK0002 format now uses Brotli quality 10. Existing caps, deadlines, lease and retention still apply.
+
+Use the current restore tool in an empty isolated database. Check the seven private table counts, view, identity sequences and role restrictions before re-enabling workers. The latest verified health event should show evidence_tables = 7. An older receipt with a null count proves core coverage only. Revert the worker before retiring either new RPC. Retain this reader for archives containing evidence.

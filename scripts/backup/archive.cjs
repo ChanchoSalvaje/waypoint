@@ -17,12 +17,18 @@ function tableHash(rows){
  for(const chunk of parts(rows))digest.update(chunk);
  return digest.digest('hex');
 }
+const validName=name=>/^(public\.waypoint_|waypoint_migration\.)[a-z_]+$/.test(name)||
+ /^waypoint_evidence\.(claims|control|history|assessments|needs|meter|story_review)$/.test(name);
 function validateSnapshot(snapshot) {
  if(snapshot?.version!==1||!Array.isArray(snapshot.schema)||!snapshot.data||!Array.isArray(snapshot.functions))throw Error('Incomplete backup snapshot.');
  const names=Object.keys(snapshot.data),defined=snapshot.schema.map(t=>t.name);
  if(names.length!==defined.length||new Set(defined).size!==defined.length||names.some(n=>!defined.includes(n)||!Array.isArray(snapshot.data[n])))throw Error('Backup schema and data differ.');
- if(names.some(n=>!/^public\.waypoint_[a-z_]+$|^waypoint_migration\.[a-z_]+$/.test(n)))throw Error('Backup includes an unexpected schema.');
+ if(names.some(n=>!validName(n)))throw Error('Backup includes an unexpected schema.');
  if(!Number.isFinite(Date.parse(snapshot.capturedAt))||!Number.isFinite(snapshot.databaseBytes)||snapshot.databaseBytes<0||snapshot.databaseBytes>policy.maximumDatabaseBytes)throw Error('Invalid capture time or database cap exceeded.');
+ const privateCount=names.filter(n=>n.startsWith('waypoint_evidence.')).length;
+ if((snapshot.privateView||privateCount)&&(privateCount!==7||!snapshot.privateView||
+    snapshot.data['waypoint_evidence.control']?.length!==1))
+   throw Error('Incomplete private recovery data.');
  const records=snapshot.data['public.waypoint_records'],tables=snapshot.data['public.waypoint_tables'];
  if(!Array.isArray(records)||!Array.isArray(tables))throw Error('Application data is missing.');
  const ids=new Map(records.map(r=>[r.id,r]));
@@ -65,7 +71,7 @@ async function sealPaged(snapshot,key,format='WPBK0002'){
  const {BROTLI_PARAM_QUALITY,BROTLI_PARAM_LGWIN}=zlib.constants;
  // A larger history window can compress repeated audit fields across pages.
  const z=format==='WPBK0001'?zlib.createGzip({level:7}):zlib.createBrotliCompress({
-  params:{[BROTLI_PARAM_QUALITY]:5,[BROTLI_PARAM_LGWIN]:24}
+  params:{[BROTLI_PARAM_QUALITY]:10,[BROTLI_PARAM_LGWIN]:24}
  });
  const output=require('node:stream/consumers').buffer(z);
  const {pipeline}=require('node:stream/promises');
@@ -113,7 +119,7 @@ async function unsealPaged(archive,key){
    if(!rows){
     if(!body.endsWith(':['))throw Error('Invalid table header.');
     const name=JSON.parse(body.slice(0,-2));
-    if(!/^(public\.waypoint_|waypoint_migration\.)[a-z_]+$/.test(name)||Object.hasOwn(result.snapshot.data,name))throw Error('Invalid table name.');
+    if(!validName(name)||Object.hasOwn(result.snapshot.data,name))throw Error('Invalid table name.');
     rows=result.snapshot.data[name]=[];
    }else rows.push(...JSON.parse('['+body+']'));
   }
