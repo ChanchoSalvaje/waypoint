@@ -1,6 +1,6 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Waypoint · Your next move</title><link rel="icon" href="/favicon.svg"><link rel="stylesheet" href="/focus.css"><script src="/waypoint-model.js" defer></script><script src="/search-support.js" defer></script><script src="/relationships.js" defer></script><script src="/coaching.js" defer></script><script src="/employers.js" defer></script><script src="/focus.js" defer></script></head><body>
-<header class="top"><a class="brand" href="#today" aria-label="Waypoint home"><svg width="29" height="29" viewBox="0 0 100 100" aria-hidden="true"><path d="M50 10 L60 40 L90 50 L60 60 L50 90 L40 60 L10 50 L40 40 Z" fill="currentColor"/></svg><span>Waypoint</span></a><nav aria-label="Main navigation"><button data-view="today" class="active">Today</button><button data-view="new-posts">New posts</button><button data-view="opportunities">Opportunities</button><button data-view="signals">Signals</button><button data-view="employers">Employers</button><button data-view="results">Results</button><button data-view="system">System</button></nav><button id="refresh" class="refresh" aria-label="Refresh Waypoint">↻ <span>Refresh</span></button></header>
-<main><div id="notice" class="notice" role="status" hidden></div><section class="intro"><div><p class="eyebrow" id="today-date">Your daily review</p><h1 id="page-title">Your next move.</h1><p id="page-subtitle" class="subtitle">A few worthwhile decisions, with the research close at hand.</p></div><div class="read-status"><span class="dot"></span><span id="data-status" aria-live="polite">Connecting to your pipeline…</span></div></section><div id="load-error" class="error" role="alert" hidden></div><section id="stats" class="stats" aria-label="Pipeline summary"></section>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Waypoint · Your next move</title><link rel="icon" href="/favicon.svg"><link rel="stylesheet" href="/focus.css"><script src="/waypoint-model.js" defer></script><script src="/search-support.js" defer></script><script src="/relationships.js" defer></script><script src="/coaching.js" defer></script><script src="/employers.js" defer></script><script src="/queue.js" defer></script><script src="/focus.js" defer></script></head><body>
+<header class="top"><a class="brand" href="#today" aria-label="Waypoint home"><svg width="29" height="29" viewBox="0 0 100 100" aria-hidden="true"><path d="M50 10 L60 40 L90 50 L60 60 L50 90 L40 60 L10 50 L40 40 Z" fill="currentColor"/></svg><span>Waypoint</span></a><nav aria-label="Main navigation"><button data-view="today" class="active">Today</button><button data-view="opportunities">Opportunities</button><button data-view="signals">Signals</button><button data-view="employers">Employers</button><button data-view="results">Results</button><button data-view="system">System</button></nav><button id="refresh" class="refresh" aria-label="Refresh Waypoint">↻ <span>Refresh</span></button></header>
+<main><div id="notice" class="notice" role="status" hidden></div><section class="intro"><div><p class="eyebrow" id="today-date">Your daily review</p><h1 id="page-title">Your next move.</h1><p id="page-subtitle" class="subtitle">A few worthwhile decisions, with the research close at hand.</p></div><div class="read-status"><span class="dot"></span><span id="data-status" aria-live="polite">Connecting to your pipeline…</span></div></section><div id="load-error" class="error" role="alert" hidden></div><section hidden id="stats" class="stats" aria-label="Pipeline summary"></section>
 <div class="workspace"><section class="primary"><div id="view-today" class="view">
  <div id="priority-action"></div>
  <section id="relationships" class="connections" aria-labelledby="rel-heading" hidden>
@@ -9,29 +9,36 @@
   <details id="rel-other"><summary id="rel-more">More conversations</summary><div id="rel-extra"></div></details>
  </section>
  <section class="daily-picks"><div class="section-heading"><h2>Roles to consider</h2><a href="#opportunities">All opportunities →</a></div><div id="today-cards" class="cards" aria-live="polite"></div></section>
- <div class="review-foot"><span id="new-posts-summary" aria-live="polite"></span><a href="#new-posts">View new posts →</a></div>
+ <div class="review-foot"><span id="new-posts-summary" aria-live="polite"></span><a href="#new-posts">Open inbox →</a></div>
  <details class="followups"><summary>Recorded next steps <span id="follow-count"></span></summary><div id="followups"></div></details>
  <div class="review-foot"><span id="sweep-health"></span><a href="#system">Sweep history →</a></div>
 </div>
-<div id="view-new-posts" class="view" hidden>
- <div class="filters feed-filters">
-  <label class="search"><span class="sr-only">Search new posts</span><input id="post-search" type="search" placeholder="Company or role…"></label>
-  <label><span>View</span><select id="post-window"><option value="0" selected>Awaiting review · all dates</option><option value="1">First seen today</option><option value="7">First seen in last 7 days</option><option value="30">First seen in last 30 days</option></select></label>
- </div>
- <label class="history-control"><input type="checkbox" id="post-history"> Include processed, screened-out and closed roles</label>
- <div class="section-heading"><h2>Recent discoveries</h2><span id="post-count" aria-live="polite"></span></div>
- <div id="post-cards" class="cards"><p class="empty">Reading recent discoveries…</p></div>
-</div>
 <div id="view-opportunities" class="view" hidden>
- <div class="filters feed-filters">
-  <label class="search"><span class="sr-only">Search opportunities</span><input id="search" type="search" placeholder="Company, role, or research…"></label>
-  <label><span>Category</span><select id="stage-filter"><option value="active">All active</option><option value="decide">To decide</option><option value="preparing">Preparing to apply</option><option value="applied">Applications</option><option value="ready">Briefs ready</option><option value="research">Needs research</option><option value="replies">Reply updates</option></select></label>
-  <label><span>Next move</span><select id="move-filter"><option value="">All active</option><option>Apply now</option><option>Network first</option><option>Verify first</option><option>Pass</option></select></label>
-  <label><span>Contact path</span><select id="contact-filter"><option value="">Any route</option><option value="named">Named contact</option><option value="missing">Needs a contact</option></select></label>
-  <label><span>Sort by</span><select id="opportunity-sort"><option value="newest">Newest first</option><option value="priority">Priority</option><option value="fit">Fit score</option></select></label>
+ <div class="queue-tools">
+  <div id="queue-tabs" role="group" aria-label="Opportunity lists"></div>
+  <div class="queue-bar">
+   <input id="search" type="search" aria-label="Search opportunities" placeholder="Search roles, companies or research…" autocomplete="off">
+   <select id="lens" aria-label="Focus view">
+    <option value="">All priorities</option><option value="hour">Best use of my hour</option>
+    <option value="fit">Strongest matches · 4–5</option><option value="new">New since last visit</option>
+    <option value="them">Waiting on them</option><option value="me">Waiting on me</option>
+    <option value="events">Interviews &amp; deadlines</option><option value="stability">Long-term stability</option>
+    <option value="ready">Briefs ready</option><option value="research">Needs research</option><option value="replies">Reply updates</option>
+   </select>
+   <select id="opportunity-sort" aria-label="Sort by"><option value="priority">Priority first</option><option value="newest">Newest first</option><option value="fit">Highest fit</option></select>
+   <button id="advanced" type="button" aria-expanded="false" aria-controls="more-filters">Filters</button>
+   <select id="post-window" aria-label="Discovery period" hidden><option value="0">All available dates</option><option value="1">First seen today</option><option value="7">Last 7 days</option><option value="30">Last 30 days</option></select>
+   <label id="archive" hidden><input type="checkbox" id="post-history"> Discovery history</label>
+  </div>
+  <div id="more-filters" hidden>
+   <label>Next move<select id="move-filter"><option value="">Any move</option><option>Apply now</option><option>Network first</option><option>Verify first</option></select></label>
+   <label>Contact path<select id="contact-filter"><option value="">Any route</option><option value="named">Named contact</option><option value="missing">Needs a contact</option></select></label>
+   <label>First seen<select id="period"><option value="0">Any date</option><option value="1">Today</option><option value="7">Last 7 days</option><option value="30">Last 30 days</option></select></label>
+  </div>
  </div>
- <p id="opportunity-count" class="result-count" aria-live="polite"></p>
- <div id="opportunity-cards" class="cards"></div>
+ <div class="queue-info"><p id="opportunity-count" role="status">Reading opportunities…</p><button id="clear-queue" hidden>Clear filters</button></div>
+ <div id="opportunity-cards"></div>
+ <div id="post-cards" hidden></div>
 </div>
 <div id="view-employers" class="view" hidden><div id="employer-list"></div></div>
 <div id="view-results" class="view" hidden>

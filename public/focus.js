@@ -28,7 +28,7 @@ async function load(){
  const results=await readFeeds();
  employerData=null;contactEvidence=null;
  backupStatus=await fetch('/.netlify/functions/backup-status',{cache:'no-store'}).then(r=>r.json()).catch(()=>({state:'unavailable'}));
- if(results[0].status==='fulfilled'){const d=results[0].value;jobs=d.jobs||[];preview=!!d.preview;employerData=preview?null:d.employerReviews;contactEvidence=preview?null:d.relationships;$('data-status').textContent=`Pipeline read ${new Date(d.asOf||Date.now()).toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit',timeZone:'America/Phoenix'})} Tucson time`;$('notice').hidden=!preview;$('notice').textContent='Review preview: a captured tracker snapshot. Changes are disabled here.';}
+ if(results[0].status==='fulfilled'){const d=results[0].value;jobs=d.jobs||[];feedStamp=Date.parse(d.asOf)||Date.now();preview=!!d.preview;employerData=preview?null:d.employerReviews;contactEvidence=preview?null:d.relationships;$('data-status').textContent=`Pipeline read ${new Date(d.asOf||Date.now()).toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit',timeZone:'America/Phoenix'})} Tucson time`;$('notice').hidden=!preview;$('notice').textContent='Review preview: a captured tracker snapshot. Changes are disabled here.';}
  else{$('load-error').hidden=false;$('load-error').textContent=results[0].reason.message+' Previously loaded data, if any, may be stale.';$('data-status').textContent=results[0].reason.code==='AIRTABLE_MONTHLY_LIMIT'?'Tracker blocked · monthly API allowance exhausted':'Pipeline refresh failed';}
  if(results[1].status==='fulfilled'){ops=results[1].value;opsError='';}else{ops=null;opsError=results[1].reason.message;}
  if(results[2].status==='fulfilled'){signals=results[2].value.signals||[];signalsError='';}else{signals=[];signalsError=results[2].reason.message;}
@@ -37,7 +37,7 @@ async function load(){
  }else{postsError=results[3].reason?.message||'Recent discoveries could not be read.';}
  lastRefresh=Date.now();
  $('today-date').textContent=new Date().toLocaleDateString('en-US',{timeZone:'America/Phoenix',weekday:'long',month:'long',day:'numeric'});
- render();$('refresh').disabled=false;
+ render();restorePosition();$('refresh').disabled=false;
 }
 function fitBadge(item) {
  const score=item.fit;
@@ -49,9 +49,6 @@ const S=window.SearchSupport;
 const contactPath=j=>S.contact(j,M.localDate());
 const move=j=>S.priority(j,M.localDate());
 function screened(j){return move(j).choice==='Pass'&&!j.pursue&&!j.suggestedUpdate;}
-function card(j,repeated=false){const state=M.research(j),fresh=M.freshness(j);
- return `<article class="job-card ${selected===j.id?'selected':''}"><div class="job-top"><div class="company"><span class="avatar" aria-hidden="true">${esc(j.company.charAt(0))}</span>${esc(j.company)}</div>${fitBadge(j)}</div><h3>${esc(j.role)}</h3><div class="meta"><span>${esc(j.comp||'Pay needs checking')}</span><span>${esc(j.workMode||'Location needs checking')}</span></div>${move(j).choice?'<div class="move"><b>'+esc(move(j).choice)+'</b> '+esc(move(j).detail||'Review the brief')+'</div>':''}<p class="brief-preview">${esc(short(j.decisionBrief||j.fitRead||'A decision brief is queued. The existing score has not yet been checked against the full job description.'))}</p><div class="tagline">${repeated?'<span class="tag partial">Same posting on another record</span>':''}${j.recommendation?'<span class="tag partial">'+esc(j.recommendation)+'</span>':''}<span class="tag ${state==='Ready'?'ready':state==='Partial'||state==='Blocked'?'partial':''}">${esc(state==='Existing research'?'Existing research · date varies':'Research: '+state.toLowerCase())}</span><span class="tag ${fresh.kind}">${esc(fresh.label)}</span>${M.urgent(j)?'<span class="tag urgent">Needs attention</span>':''}<span class="tag">${esc(j.stage||'Stage unknown')}</span></div><div class="card-actions"><button class="text-btn" data-review="${j.id}" data-section="contacts">${esc(contactPath(j).choice)} →</button><button class="primary-btn" data-review="${j.id}">Review brief →</button><button class="quiet" data-pursue="${j.id}" ${preview?'disabled':''}>${j.pursue?'Pursuing ✓':'Pursue'}</button><button class="text-btn" data-close="${j.id}" ${preview?'disabled':''}>Close</button></div></article>`;
-}
 function contactDate(day){
  return day?new Date(day+'T12:00:00Z').toLocaleDateString('en-US',{month:'short',day:'numeric',timeZone:'America/Phoenix'}):'';
 }
@@ -162,22 +159,134 @@ function renderPicks(saved) {
   return `<article class="pick"><div class="pick-top"><div class="pick-company">${esc(item.company)}<span>${esc(job?.recommendation||item.status)}</span></div>${fitBadge(item)}</div><h3>${esc(item.role)}</h3><p>${esc(p.why)}</p>${p.question?'<p class="pick-question"><strong>Weigh up</strong> '+esc(p.question)+'</p>':''}<div class="post-links">${decisionButtons(job,item)}${secondary}</div></article>`;
  }).join('')||(postsError?'<p class="error">Recent leads could not refresh. Use Refresh to retry.</p>':'<p class="empty">No current picks ready for a decision.</p>');
 }
-function renderOpportunities(){
- const route=$('contact-filter').value;
- const action=$('move-filter').value;
- const eligible=jobs.filter(j=>(action?move(j).choice===action:!screened(j))&&(!route||contactPath(j).named===(route==='named')));
- const rows=M.opportunityRows(eligible,{view:$('stage-filter').value,query:$('search').value,sort:$('opportunity-sort').value});
- if($('opportunity-sort').value==='priority'){
-   const today=M.localDate();
-   const rank=j=>M.urgent(j)?10:M.opportunityMatches(j,'applied')||j.stage==='Ready to apply'?5:S.order(j,today);
-   rows.sort((a,b)=>rank(b)-rank(a));
- }
- const repeated=M.repeatedRecords(rows);
- $('opportunity-count').textContent=repeated.size
-   ? quantity(rows.length,'record')+' · '+repeated.size+' share a posting with another record'
-   : quantity(rows.length,'opportunity','opportunities');
- $('opportunity-cards').innerHTML=rows.length?rows.map(j=>card(j,repeated.has(j))).join(''):'<p class="empty">No opportunities match this category and search.</p>';
+const Q=window.WaypointQueue;
+const controls=['lens','opportunity-sort','move-filter','contact-filter','period','post-window'];
+const storageKey='waypoint.queue.v1';
+function readPrefs(){
+ try{return JSON.parse(localStorage.getItem(storageKey))||{};}catch{return {};}
 }
+const prefs=readPrefs();
+let queueStage=Object.hasOwn(Q.stages,prefs.stage)?prefs.stage:'active';
+let since=Number(prefs.visit)||0,visited=false,restored=false,feedStamp=0;
+for(const id of controls){
+ const el=$(id);
+ if([...el.options].some(o=>o.value===prefs[id]))el.value=prefs[id];
+}
+function savePrefs(){
+ if(preview)return;
+ try{
+  const next={stage:queueStage,visit:Math.max(readPrefs().visit||0,visited?feedStamp:0)};
+  for(const id of controls)next[id]=$(id).value;
+  localStorage.setItem(storageKey,JSON.stringify(next));
+ }catch{}
+}
+function rememberPosition(){
+ if(preview||document.body.dataset.view!=='opportunities'||!visited)return;
+ try{
+  sessionStorage.setItem(storageKey,JSON.stringify({stage:queueStage,y:scrollY,id:selected,tab:detailTab,history:$('post-history').checked}));
+ }catch{}
+}
+function restorePosition(){
+ if(!visited||restored||preview)return;
+ restored=true;
+ let p;try{p=JSON.parse(sessionStorage.getItem(storageKey));}catch{}
+ if(!p||p.stage!==queueStage)return;
+ if(p.history&&queueStage==='inbox'){$('post-history').checked=true;renderOpportunities();}
+ const match=[...$('opportunity-cards').querySelectorAll('[data-review]')].some(b=>b.dataset.review===p.id);
+ if(match&&queueStage!=='inbox'&&['brief','qualifications','employer','contacts','prep','history'].includes(p.tab))review(p.id,p.tab,false);
+ if(Number.isFinite(p.y))window.scrollTo(0,p.y);
+}
+function queueRow(r,repeated){
+ const j=r.job,id=esc(j.id);
+ const money=String(j.comp||'').match(/\$[\d,]+(?:\.\d+)?\s*(?:[–—-]|to)\s*\$[\d,]+(?:\.\d+)?/i);
+ const pay=money?money[0]+' '+(/hour|\/hr/i.test(j.comp)?'hourly':''):short(j.comp,42);
+ const meta=[pay||'Pay unverified',short(j.workMode,32)].filter(Boolean).join(' · ');
+ const flag=r.deadline?'Apply by '+r.closing:r.link?.date?contactDate(r.link.date):M.freshness(j).label;
+ const stage=M.canonicalStage(j.stage);
+ const tone=r.interview?'interview':M.opportunityMatches(j,'applied')?'applied':r.action.choice==='Verify first'?'verify':'other';
+ const section=$('lens').value==='stability'?'employer':r.section;
+ const cue=$('lens').value==='stability'?(employerCheck(j).state==='current'?'Review evidence':'Recheck stability'):r.label;
+ return `<article class="queue-row ${selected===j.id?'chosen':''}">
+ <button class="queue-role" data-review="${id}" data-section="${$('lens').value==='stability'?'employer':'brief'}">
+  <strong>${esc(j.company)}</strong><span>${esc(j.role)}</span><small>${esc(meta)}</small>
+  ${repeated?'<small class="duplicate">Shared posting · check both records</small>':''}</button>
+ <div class="queue-fit">${fitBadge(j)}</div>
+ <div class="queue-stage"><span class="qt-${tone}">${esc(stage||'Check stage')}</span></div>
+ <button class="queue-action" data-review="${id}" data-section="${esc(section)}"><b>${esc(cue)} →</b>
+  <small class="${r.deadline?'due':''}">${esc(flag)}</small></button>
+ <div class="queue-buttons">${decisionButtons(j)}</div></article>`;
+}
+function filterPanel(open){
+ $('advanced').setAttribute('aria-expanded',String(open));
+ $('more-filters').hidden=!open;
+}
+function renderOpportunities(){
+ const now=new Date(), inbox=queueStage==='inbox',history=$('post-history').checked;
+ const query=$('search').value.trim(),lens=$('lens').value;
+ const items=Q.build(jobs,contactPlan,now);
+ const pending=Q.inbox(posts||[],jobs).length;
+ const tabs=$('queue-tabs');
+ if(!tabs.childElementCount)tabs.innerHTML=Object.entries(Q.stages).map(([k,v])=>`<button type="button" data-stage="${k}">${v} <span></span></button>`).join('');
+ for(const b of tabs.children){
+  const k=b.dataset.stage;
+  b.setAttribute('aria-pressed',String(queueStage===k));
+  b.firstElementChild.textContent=k==='inbox'?(postsError||!posts?'–':pending):items.filter(r=>Q.inStage(r.job,k)).length;
+ }
+ for(const id of ['lens','opportunity-sort','advanced','opportunity-cards'])$(id).hidden=inbox;
+ for(const id of ['post-window','archive','post-cards'])$(id).hidden=!inbox;
+ $('search').placeholder=inbox?'Search leads…':'Search roles, companies or research…';
+ $('opportunity-sort').disabled=lens==='hour';
+ const n=Number(!!$('move-filter').value)+Number(!!$('contact-filter').value)+Number($('period').value!=='0');
+ $('advanced').textContent='Filters'+(n?' · '+n:'');
+ $('more-filters').hidden=inbox||$('advanced').getAttribute('aria-expanded')!=='true';
+ $('clear-queue').hidden=!(query||(inbox?history||$('post-window').value!=='0':lens||n));
+ const counter=$('opportunity-count');
+ if(document.body.dataset.view==='opportunities'&&feedStamp&&!visited&&!preview){visited=true;savePrefs();}
+ if(inbox){
+  const cards=$('post-cards');
+  const rows=Q.inbox(posts||[],jobs,Number($('post-window').value),history,now)
+   .filter(p=>[p.company,p.role].join(' ').toLowerCase().includes(query.toLowerCase()));
+  const byId=new Map(jobs.map(j=>[j.id,j])),repeated=M.repeatedRecords(rows);
+  counter.textContent=!posts?'Inbox unavailable':quantity(rows.length,history?'discovery':'lead',history?'discoveries':'leads')+
+    (history?' · Includes tracked, processed, screened-out and closed records. Recent history plus older pending leads.':' · Awaiting review before joining your active list.');
+  cards.innerHTML=(postsError?'<p class="error">'+esc(postsError)+(posts?' Showing the last successful read.':'')+'</p>':'')+
+   (rows.length?rows.map(p=>postCard(p,byId,repeated.has(p))).join(''):posts?'<p class="empty">No leads in this view.</p>':'');
+  return;
+ }
+ const reviewed=new Set(items.filter(r=>lens==='stability'&&employerCheck(r.job).row).map(r=>r.job.id));
+ const rows=Q.list(items,{stage:queueStage,lens,query,action:$('move-filter').value,route:$('contact-filter').value,
+   period:Number($('period').value),since,sort:$('opportunity-sort').value,reviewed},now);
+ const repeated=M.repeatedRecords(items.map(r=>r.job));
+ const note={hour:'Up to three priorities in this list',fit:'Check the score basis before deciding',events:'Interviews and application deadlines within seven days',
+  new:since?'First seen since '+tucsonDate(since,true):'First visit on this device. Your next visit will show newly seen roles.',
+  stability:'Employer reviews or a recorded Strong rating. Verify team funding separately.',
+  them:'Recorded waits, completed replies and hiring pauses',me:'Requests, preparation, reviews and deadlines'}[lens];
+ counter.textContent=quantity(rows.length,'role')+(note?' · '+note:'')+(!contactPlan&&['them','me','hour'].includes(lens)?' · Relationship data unavailable':'');
+ $('opportunity-cards').innerHTML=rows.length?
+  '<div class="queue-head" aria-hidden="true"><span>Employer &amp; role</span><span>Fit</span><span>Stage</span><span>Next step</span><span>Decision</span></div>'+
+  rows.map(r=>queueRow(r,repeated.has(r.job))).join(''):'<p class="empty">No roles match this view.</p>';
+}
+function renderNewPosts(){
+ let mail='';
+ for(const run of ops?.runs||[]){try{const q=JSON.parse(run.Details).queue_health;if(Number.isInteger(q?.alerts_queued)){mail=` · ${q.alerts_queued} alert emails queued at ${tucsonDate(q.checked_at,true)}`;break;}}catch{}}
+ const pending=Q.inbox(posts||[],jobs).length;
+ $('new-posts-summary').textContent=postsError?'Inbox could not refresh.':quantity(pending,'lead')+' awaiting review in Opportunities'+mail;
+}
+function resetFilters(){
+ $('search').value='';$('post-history').checked=false;
+ for(const id of controls)if(id!=='opportunity-sort')$(id).selectedIndex=0;
+ filterPanel(false);
+}
+function switchList(k){
+ if(!Object.hasOwn(Q.stages,k))return;
+ queueStage=k;selected=null;resetFilters();syncDetail();renderOpportunities();savePrefs();window.scrollTo(0,0);
+}
+$('queue-tabs').addEventListener('click',e=>{const b=e.target.closest('[data-stage]');if(b)switchList(b.dataset.stage);});
+$('advanced').onclick=()=>filterPanel($('more-filters').hidden);
+$('clear-queue').onclick=()=>{resetFilters();renderOpportunities();savePrefs();};
+for(const id of [...controls,'post-history'])$(id).addEventListener('change',()=>{renderOpportunities();savePrefs();window.scrollTo(0,0);});
+$('search').addEventListener('input',()=>{renderOpportunities();window.scrollTo(0,0);});
+window.addEventListener('pagehide',rememberPosition);
 function quantity(n,one,many=one+'s'){return n+' '+(n===1?one:many);}
 function tucsonDate(value,withTime=false){
  const d=M.date(value);
@@ -193,40 +302,6 @@ function postCard(post,activeById,repeated){
  ${post.nextStep?'<details class="post-check"><summary>What needs checking</summary><p>'+esc(post.nextStep)+'</p></details>':''}
  <div class="post-links">${decisionButtons(active,post)}${source}${active?.stage&&active.stage!=='Closed'?'<button class="quiet" data-open-opportunity="'+esc(post.id)+'">Review brief</button>':''}</div></article>`;
 }
-function renderNewPosts(){
- const summary=$('new-posts-summary'),count=$('post-count'),cards=$('post-cards');
- if(!posts){
-  if(postsError){
-   summary.textContent='Recent discoveries could not refresh.';
-   cards.innerHTML=`<p class="error">${esc(postsError)}</p>`;
-  }
-  return;
- }
- const activeById=new Map(jobs.map(job=>[job.id,job]));
- const visible=post=>{
-   const job=activeById.get(post.id);
-   return (!job||!screened(job)) && M.inPostReview(post,job?.stage);
- };
- const today=M.recentPosts(posts,1);
- const reviewCount=today.filter(visible).length;
- const pending=M.postRows(posts,0,false).filter(visible).length;
- let mail='';
- for(const run of ops?.runs||[]){try{const q=JSON.parse(run.Details).queue_health;if(Number.isInteger(q?.alerts_queued)){mail=` · ${q.alerts_queued} alert emails queued at ${tucsonDate(q.checked_at,true)}`;break;}}catch{}}
- summary.textContent=postsError?'Showing the last successful read.':`First seen today · ${quantity(reviewCount,'active record')} · ${quantity(pending,'lead')} awaiting review across all dates${mail}`;
- const includeHistory=$('post-history').checked;
- const windowSelect=$('post-window');
- windowSelect.options[0].textContent=includeHistory?'Last 30 days + older pending leads':'Awaiting review · all dates';
- const period=M.postRows(posts,Number(windowSelect.value),includeHistory);
- const available=includeHistory?period:period.filter(visible);
- const query=$('post-search').value.trim().toLowerCase();
- const rows=available.filter(post=>!query||[post.company,post.role].join(' ').toLowerCase().includes(query));
- const repeated=M.repeatedRecords(rows);
- count.textContent=query?`${rows.length} of ${quantity(available.length,'post')}`:quantity(rows.length,'post');
- if(repeated.size)count.textContent+=' · '+repeated.size+' records share a posting';
- const warning=postsError?`<p class="error">${esc(postsError)} Showing the last successful read.</p>`:'';
- const empty=query&&available.length?'No posts match this search.':period.length?'No active posts in this view. Include processed, screened-out and closed roles to see the history.':Number($('post-window').value)?'No posts were first seen in this date range. Choose Awaiting review to see older unresolved leads.':'No leads are awaiting review. Queued alert emails are processed separately by the intake sweep.';
- cards.innerHTML=warning+(rows.length?rows.map(post=>postCard(post,activeById,repeated.has(post))).join(''):`<p class="empty">${empty}</p>`);
-}
 function renderSignals(){$('signal-cards').innerHTML=signalsError?`<p class="error">Signals could not refresh: ${esc(signalsError)}</p>`:signals.filter(s=>!['Dismissed','Closed','Archived'].includes(s.status)).map(s=>`<article class="signal-card"><div class="meta">${esc(s.company||'Company not recorded')} · ${esc(s.date||'Date not recorded')}</div><h3>${esc(s.signal||s.title||'Signal')}</h3><p>${esc(s.summary||'No summary recorded.')}</p>${link(s.sourceUrl,'Original source')}${s.angle?'<h4>Conversation angle</h4>'+prose(s.angle):''}${s.staged?'<details><summary>Outreach draft</summary>'+prose(s.staged)+'</details>':''}</article>`).join('')||'<p class="empty">No active signals recorded.</p>';}
 function recoveryCard(){return `<section class="system-card"><h2>Recovery copies</h2><p class="${backupStatus?.state==='healthy'?'':'notice'}">${esc(({healthy:'Daily encrypted backup verified.',warning:'The latest backup attempt failed. The previous verified copy is preserved.',stale:'Backup overdue or not yet verified. Recovery needs attention.',not_activated:'Daily backups are awaiting activation.',unavailable:'Backup status could not be checked.'})[backupStatus?.state]||'Backup status is unavailable.')}</p>${backupStatus?.lastVerifiedAt?'<p>Newest verified copy: '+esc(new Date(backupStatus.lastVerifiedAt).toLocaleString('en-US',{timeZone:'America/Phoenix',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}))+'.</p>':''}${backupStatus?.verifiedRows?`<p>Private evidence tables verified · ${Object.keys(backupStatus.verifiedRows).filter(n=>n.startsWith('waypoint_evidence.')).length} of 7</p>`:''}${backupStatus?.remainingTransferBytes!=null?`<p>Monthly transfer available · ${(backupStatus.remainingTransferBytes/1000000).toFixed(1)} MB</p>`:''}<p>A backup is overdue after 36 hours. Historical Airtable record comments remain in the Airtable archive.</p></section>`;}
 function renderSystem(){if(!ops){$('system-content').innerHTML=`${recoveryCard()}<div class="error">System coverage could not refresh: ${esc(opsError||'No response')}. A pipeline read does not prove discovery or research ran.</div>`;return;}
@@ -238,8 +313,7 @@ function renderSystem(){if(!ops){$('system-content').innerHTML=`${recoveryCard()
 }
 const views={
  today:['Today’s review',''],
- 'new-posts':['New posts','New leads and active opportunities, newest first.'],
- opportunities:['Find the work that fits.','Your active pipeline, with evidence and open questions together.'],
+ opportunities:['Opportunities',''],
  signals:['Get there before the posting.','Business changes that may open a useful conversation.'],
  employers:['Would I want to stay here?','Compare the organization, the team and what to ask before committing the next five to seven years.'],
  results:['From application to interview','Recorded milestones for applications, including closed roles.'],
@@ -296,17 +370,68 @@ function showView(name){
  });
  const hasDetail=name==='today'||name==='opportunities';
  $('detail').hidden=!hasDetail||!selected;
- $('stats').hidden=name!=='opportunities';
+ $('stats').hidden=true;
  document.querySelector('.workspace').classList.toggle('full-width',!hasDetail||!selected);
  $('page-title').textContent=views[name][0];
  $('page-subtitle').textContent=views[name][1];
  $('page-subtitle').hidden=!views[name][1];
 }
-function showHashView(){
- const name=location.hash.slice(1);
- showView(Object.hasOwn(views,name)?name:'today');
+const narrow=matchMedia('(max-width: 900px)');
+let listY=0;
+function syncDetail(){
+ const name=document.body.dataset.view;
+ const open=!!selected&&['today','opportunities'].includes(name);
+ const mobile=open&&narrow.matches;
+ $('detail').hidden=!open;
+ document.querySelector('.workspace').classList.toggle('full-width',!open);
+ document.body.classList.toggle('mobile-detail',mobile);
+ for(const el of document.querySelectorAll('.top,.primary,.intro,footer'))el.inert=mobile;
+ if(mobile){$('detail').setAttribute('role','dialog');$('detail').setAttribute('aria-modal','true');}
+ else{$('detail').removeAttribute('role');$('detail').removeAttribute('aria-modal');}
 }
-function review(id,section='brief'){selected=id;detailTab=section;showHashView();render();$('detail').scrollIntoView({block:'nearest'});}
+narrow.addEventListener('change',syncDetail);
+function showHashView(){
+ let name=location.hash.slice(1);
+ const legacy=name==='new-posts';
+ if(legacy){name='opportunities';history.replaceState(null,'','#opportunities');}
+ if(!Object.hasOwn(views,name))name='today';
+ const previous=document.body.dataset.view;
+ if(name!==previous){
+  if(previous==='opportunities'){listY=scrollY;rememberPosition();}
+  selected=null;
+  showView(name);
+  if(name==='opportunities'){
+   if(legacy)switchList('inbox');
+   if(lastRefresh){renderOpportunities();restorePosition();}
+   if(previous&&!legacy)window.scrollTo(0,listY);
+  }else if(previous)window.scrollTo(0,0);
+ }else if(legacy)switchList('inbox');
+ syncDetail();
+}
+function review(id,section='brief',focus=true){
+ if(!jobs.some(j=>j.id===id&&j.stage!=='Closed'))return;
+ selected=id;detailTab=section;syncDetail();renderDetail();
+ for(const el of document.querySelectorAll('.queue-row'))el.classList.toggle('chosen',el.querySelector('[data-review]').dataset.review===id);
+ if(focus){
+  $('detail').querySelector('[aria-selected="true"]')?.focus({preventScroll:true});
+  if(!narrow.matches&&$('detail').getBoundingClientRect().top>innerHeight/2)$('detail').scrollIntoView({block:'nearest'});
+ }
+}
+function dismiss(){
+ const id=selected;selected=null;syncDetail();
+ document.querySelector('.queue-row.chosen')?.classList.remove('chosen');
+ const target=[...document.querySelectorAll('.view:not([hidden]) [data-review]')].find(el=>el.dataset.review===id&&el.getClientRects().length);
+ target?.focus({preventScroll:true});
+}
+document.addEventListener('keydown',e=>{
+ if(!selected||$('detail').hidden||document.querySelector('dialog[open]'))return;
+ if(e.key==='Escape')dismiss();
+ const tab=e.target.closest('[data-detail-tab]');
+ if(tab&&['ArrowLeft','ArrowRight'].includes(e.key)){
+  const tabs=[...$('detail').querySelectorAll('[data-detail-tab]')];
+  e.preventDefault();review(selected,tabs[(tabs.indexOf(tab)+(e.key==='ArrowLeft'?-1:1)+tabs.length)%tabs.length].dataset.detailTab);
+ }
+});
 function renderProof(x){
  if(!x)return '';
  return `<div class="proof"><b>${esc(x.employer)} · ${esc(x.skill)}</b>
@@ -372,19 +497,20 @@ async function loadRehearsal(id,host){
 }
 function renderDetail(){const j=jobs.find(j=>j.id===selected);
  if(!j || j.stage==='Closed'){
-   selected=null;
+   selected=null;syncDetail();
    $('detail').hidden=true;
    $('detail').innerHTML='';
    document.querySelector('.workspace').classList.add('full-width');
    return;
  }
- const basis=j.fitBasis==='JD'?'Full job description reviewed':j.fitBasis==='Title'?'Provisional title score':'Score basis not recorded';const tabs=['brief','prep','employer','contacts','history'];let body='';
+ const basis=j.fitBasis==='JD'?'Full job description reviewed':j.fitBasis==='Title'?'Provisional title score':'Score basis not recorded';const tabs=['brief','qualifications','employer','contacts','prep','history'];let body='';
  if(detailTab==='brief')body=(j.researchStatus && j.researchStatus!==M.research(j)?'<p class="section-note">'+esc(j.researchStatus)+'</p>':'')+`${move(j).choice?'<div class="move"><b>'+esc(move(j).choice)+'</b> '+esc(move(j).detail||'')+'</div>':''}<h3>Decision brief</h3>${j.decisionBrief?prose(j.decisionBrief):'<div class="info-box">No new decision brief yet. Existing research below may have unresolved source or date checks.</div>'}${!j.decisionBrief&&j.fitRead?'<h3>Existing fit read</h3>'+prose(j.fitRead):''}${j.prep?.edge?'<h3>Role &amp; watch-outs</h3>'+prose(j.prep.edge):''}${j.prep?.background?'<details><summary>Company background</summary>'+prose(j.prep.background)+'</details>':''}<h3>Verification</h3><div class="info-box">${esc(basis)}<br>${j.lastVerifiedAt?'Employer content read: '+esc(j.lastVerifiedAt):'Employer content read: not recorded'}<br>${j.employerPostedAt?'Employer publication date: '+esc(j.employerPostedAt):'Employer publication date: unknown'}${j.closeDate?'<br>Application deadline: '+esc(j.closeDate):''}</div>${j.nextAction?'<h3>Next action</h3>'+prose(j.nextAction):''}${j.suggestedUpdate?'<h3>Employer reply · proposed update</h3>'+prose(j.suggestedUpdate):''}<div class="detail-links">${link(j.applyLink,'Open employer application','primary-btn')}${link(j.link,'Discovery source','quiet')}</div><p class="inline-notice">Opening the employer link does not submit an application.</p>`;
+ if(detailTab==='qualifications')body=`<h3>Fit and requirements</h3><p>${esc(basis)}</p>${j.fitRead?prose(j.fitRead):'<p>Qualification evidence has not been recorded yet.</p>'}${j.prep?.edge?'<h3>Strengths and open questions</h3>'+prose(j.prep.edge):''}<h3>Research</h3><p>${esc(M.research(j))} · ${esc(j.lastVerifiedAt||'Verification date unavailable')}</p>${link(j.applyLink,'Check the employer posting','quiet')}`;
  if(detailTab==='employer')body=employerBody(employerCheck(j));
  if(detailTab==='prep')body=`<section id="rehearsal" aria-label="Career evidence">${preview?'':'Loading interview evidence…'}</section>${j.prep?.likely?'<h3>Earlier preparation</h3>'+prose(j.prep.likely):''}${j.prep?.questions?'<h3>Earlier questions</h3>'+prose(j.prep.questions):''}`;
  if(detailTab==='contacts')body=`<h3>${esc(contactPath(j).choice)}</h3><p class="inline-notice">Check prior replies and referrals before writing. Confirm the recipient and professional address separately.</p>${prose(j.contactResearch||j.contactReferral||'Contact research is queued. We will look for a named recruiter, a source-backed likely manager, and a genuine referral path. An executive title alone does not establish hiring responsibility.')}<div class="detail-links">${link('https://hunter.io/email-finder','Find a work email in Hunter','quiet')}</div><p class="inline-notice">Use a verified company domain and a named person. A guessed or accept-all address remains uncertain.</p>${ops?.hunterConfigured?'<form id="hunter-form" class="hunter-form"><label>Company domain<input name="domain" placeholder="company.com" required></label><label>First name<input name="firstName" required></label><label>Last name<input name="lastName" required></label><button class="quiet" type="submit">Look up in Hunter (uses account credits)</button></form><div id="hunter-result"></div>':''}<h3>Outreach package</h3>${j.outreach?prose(j.outreach):'<p class="inline-notice">A short personal note and tailored application materials can be prepared once the role and recipient are verified. Nothing is sent automatically.</p>'}`;
  if(detailTab==='history')body=`<h3>Next action</h3>${prose(j.nextAction||'No next action recorded.')}<h3>Activity &amp; source history</h3>${prose(j.notes||'No activity recorded.')}`;
- $('detail').innerHTML=`<div class="detail-head"><button class="panel-dismiss" aria-label="Close details" data-dismiss-detail>×</button><div class="company">${esc(j.company)}<span class="stage-label">${esc(j.stage)}</span>${fitBadge(j)}</div><h2>${esc(j.role)}</h2><div class="meta"><span>${esc(j.comp||'Compensation needs checking')}</span><span>${esc(j.workMode)}</span></div></div><div class="detail-tabs" role="tablist" aria-label="Opportunity sections">${tabs.map(t=>`<button role="tab" aria-selected="${t===detailTab}" class="${t===detailTab?'active':''}" data-detail-tab="${t}">${{brief:'Role brief',prep:'Interview prep',employer:'Employer',contacts:'Contact path',history:'History'}[t]}</button>`).join('')}</div><div class="detail-body">${connectionNote(j)}${body}</div><div class="detail-controls"><button class="primary-btn" data-pursue="${j.id}" ${preview?'disabled':''}>${j.pursue?'Pursuing ✓':'Pursue this role'}</button><button class="quiet" data-close="${j.id}" ${preview?'disabled':''}>Close</button>${link('/classic.html','Full tools','quiet')}</div>`;
+ $('detail').innerHTML=`<div class="detail-head"><button class="panel-dismiss" aria-label="Close details" data-dismiss-detail>×</button><div class="company">${esc(j.company)}<span class="stage-label">${esc(j.stage)}</span>${fitBadge(j)}</div><h2>${esc(j.role)}</h2><div class="meta"><span>${esc(j.comp||'Compensation needs checking')}</span><span>${esc(j.workMode)}</span></div></div><div class="detail-tabs" role="tablist" aria-label="Opportunity sections">${tabs.map(t=>`<button role="tab" tabindex="${t===detailTab?0:-1}" aria-selected="${t===detailTab}" class="${t===detailTab?'active':''}" data-detail-tab="${t}">${{brief:'Overview',qualifications:'Qualifications',prep:'Interview prep',employer:'Employer',contacts:'Relationships',history:'History'}[t]}</button>`).join('')}</div><div class="detail-body">${connectionNote(j)}${body}</div><div class="detail-controls"><button class="primary-btn" data-pursue="${j.id}" ${preview?'disabled':''}>${j.pursue?'Pursuing ✓':'Pursue this role'}</button><button class="quiet" data-close="${j.id}" ${preview?'disabled':''}>Close</button>${link('/classic.html','Full tools','quiet')}</div>`;
  if(detailTab==='prep')loadRehearsal(j.id,$('rehearsal'));
 }
 const pendingLeads=new Set();
@@ -399,22 +525,16 @@ async function saveLeadDecision(id,decision){
   const current=posts?.find(post=>post.leadRecordId===id);
   if(current)current.decision=result.decision;
   render();
-  notify(decision==='Pursue'?'Pursuing. Queued for research.':decision==='Close'?'Closed. You can undo this in New posts.':'Decision cleared.');
+  notify(decision==='Pursue'?'Pursuing. Queued for research.':decision==='Close'?'Closed. Use Inbox → Discovery history to undo.':'Decision cleared.');
  }catch(error){notify(error.message);}finally{pendingLeads.delete(id);}
 }
 async function update(id,body){if(preview)return;document.body.classList.add('busy');try{const r=await fetch('/.netlify/functions/update-job',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,...body})});const d=await r.json();if(!r.ok||!d.ok)throw new Error(d.error||'Update failed.');Object.assign(jobs.find(j=>j.id===id),d);render();notify(body.closeReason?'Closed. The record remains in your history.':'Saved to your tracker.');}catch(e){notify(e.message);}finally{document.body.classList.remove('busy');}}
-document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.practice||b.dataset.debrief){beginPractice(b.dataset.practice||b.dataset.debrief,b,!!b.dataset.debrief);return;}if(b.dataset.leadId){saveLeadDecision(b.dataset.leadId,b.dataset.decision);return;}if(b.dataset.view)location.hash=b.dataset.view;if(b.dataset.openOpportunity){location.hash='opportunities';showView('opportunities');review(b.dataset.openOpportunity,b.dataset.section);}if(b.dataset.review)review(b.dataset.review,b.dataset.section);if(b.hasAttribute('data-dismiss-detail')){selected=null;showHashView();}if(b.dataset.detailTab){detailTab=b.dataset.detailTab;renderDetail();}if(b.dataset.pursue){const j=jobs.find(j=>j.id===b.dataset.pursue);if(j)update(j.id,{pursue:!j.pursue});}if(b.dataset.close){closing=b.dataset.close;$('close-reason').value='';$('close-dialog').showModal();}});
+document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.practice||b.dataset.debrief){beginPractice(b.dataset.practice||b.dataset.debrief,b,!!b.dataset.debrief);return;}if(b.dataset.leadId){saveLeadDecision(b.dataset.leadId,b.dataset.decision);return;}if(b.dataset.view){location.hash=b.dataset.view;return;}if(b.dataset.openOpportunity){location.hash='opportunities';showHashView();review(b.dataset.openOpportunity,b.dataset.section);}if(b.dataset.review)review(b.dataset.review,b.dataset.section);if(b.hasAttribute('data-dismiss-detail'))dismiss();if(b.dataset.detailTab)review(selected,b.dataset.detailTab);if(b.dataset.pursue){const j=jobs.find(j=>j.id===b.dataset.pursue);if(j)update(j.id,{pursue:!j.pursue});}if(b.dataset.close){closing=b.dataset.close;$('close-reason').value='';$('close-dialog').showModal();}});
 document.addEventListener('submit',async e=>{if(e.target.id!=='hunter-form')return;e.preventDefault();const form=e.target,values=Object.fromEntries(new FormData(form));form.querySelector('button').disabled=true;try{const r=await fetch('/.netlify/functions/hunter-contact',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(values)});const d=await r.json();if(!r.ok)throw new Error(d.error);$('hunter-result').innerHTML=prose(d.found?`${d.email}\nVerification: ${d.status}\nProvenance: ${d.provenance}\nChecked: ${d.checkedAt}\n${d.caution}\n${d.sources.map(s=>s.uri).join('\n')}`:'No address found.');}catch(err){$('hunter-result').textContent=err.message;}finally{form.querySelector('button').disabled=false;}});
-$('close-form').addEventListener('submit',e=>{e.preventDefault();const reason=$('close-reason').value;if(reason){$('close-dialog').close();update(closing,{closeReason:reason});}});$('cancel-close').addEventListener('click',()=>$('close-dialog').close());$('refresh').addEventListener('click',load);$('search').addEventListener('input',renderOpportunities);$('stage-filter').addEventListener('change',renderOpportunities);
-$('move-filter').addEventListener('change',renderOpportunities);
-$('contact-filter').addEventListener('change',renderOpportunities);
-$('opportunity-sort').addEventListener('change',renderOpportunities);
-$('post-history').addEventListener('change',renderNewPosts);
-$('post-window').addEventListener('change',renderNewPosts);
-$('post-search').addEventListener('input',renderNewPosts);
+$('close-form').addEventListener('submit',e=>{e.preventDefault();const reason=$('close-reason').value;if(reason){$('close-dialog').close();update(closing,{closeReason:reason});}});$('cancel-close').addEventListener('click',()=>$('close-dialog').close());$('refresh').addEventListener('click',load);
 window.addEventListener('hashchange',showHashView);
 document.addEventListener('visibilitychange',()=>{
- if(!document.hidden && Date.now()-lastRefresh>300000) load();
+ if(document.hidden)rememberPosition();else if(Date.now()-lastRefresh>300000) load();
 });
 showHashView();
 load();
