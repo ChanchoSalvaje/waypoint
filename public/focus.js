@@ -162,7 +162,7 @@ function renderNewPosts(){
  cards.innerHTML=warning+(rows.length?rows.map(post=>postCard(post,activeById,repeated.has(post))).join(''):`<p class="empty">${empty}</p>`);
 }
 function renderSignals(){$('signal-cards').innerHTML=signalsError?`<p class="error">Signals could not refresh: ${esc(signalsError)}</p>`:signals.filter(s=>!['Dismissed','Closed','Archived'].includes(s.status)).map(s=>`<article class="signal-card"><div class="meta">${esc(s.company||'Company not recorded')} · ${esc(s.date||'Date not recorded')}</div><h3>${esc(s.signal||s.title||'Signal')}</h3><p>${esc(s.summary||'No summary recorded.')}</p>${link(s.sourceUrl,'Original source')}${s.angle?'<h4>Conversation angle</h4>'+prose(s.angle):''}${s.staged?'<details><summary>Outreach draft</summary>'+prose(s.staged)+'</details>':''}</article>`).join('')||'<p class="empty">No active signals recorded.</p>';}
-function recoveryCard(){return `<section class="system-card"><h2>Recovery copies</h2><p class="${backupStatus?.state==='healthy'?'':'notice'}">${esc(({healthy:'Daily encrypted backup verified.',warning:'The latest backup attempt failed. The previous verified copy is preserved.',stale:'Backup overdue or not yet verified. Recovery needs attention.',not_activated:'Daily backups are awaiting activation.',unavailable:'Backup status could not be checked.'})[backupStatus?.state]||'Backup status is unavailable.')}</p>${backupStatus?.lastVerifiedAt?'<p>Newest verified copy: '+esc(new Date(backupStatus.lastVerifiedAt).toLocaleString('en-US',{timeZone:'America/Phoenix',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}))+'.</p>':''}<p>A backup is overdue after 36 hours. Historical Airtable record comments remain in the Airtable archive.</p></section>`;}
+function recoveryCard(){return `<section class="system-card"><h2>Recovery copies</h2><p class="${backupStatus?.state==='healthy'?'':'notice'}">${esc(({healthy:'Daily encrypted backup verified.',warning:'The latest backup attempt failed. The previous verified copy is preserved.',stale:'Backup overdue or not yet verified. Recovery needs attention.',not_activated:'Daily backups are awaiting activation.',unavailable:'Backup status could not be checked.'})[backupStatus?.state]||'Backup status is unavailable.')}</p>${backupStatus?.lastVerifiedAt?'<p>Newest verified copy: '+esc(new Date(backupStatus.lastVerifiedAt).toLocaleString('en-US',{timeZone:'America/Phoenix',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}))+'.</p>':''}${backupStatus?.verifiedRows?`<p>Private evidence tables verified · ${Object.keys(backupStatus.verifiedRows).filter(n=>n.startsWith('waypoint_evidence.')).length} of 7</p>`:''}${backupStatus?.remainingTransferBytes!=null?`<p>Monthly transfer available · ${(backupStatus.remainingTransferBytes/1000000).toFixed(1)} MB</p>`:''}<p>A backup is overdue after 36 hours. Historical Airtable record comments remain in the Airtable archive.</p></section>`;}
 function renderSystem(){if(!ops){$('system-content').innerHTML=`${recoveryCard()}<div class="error">System coverage could not refresh: ${esc(opsError||'No response')}. A pipeline read does not prove discovery or research ran.</div>`;return;}
  const sources=ops.sources||[],runs=ops.runs||[],enabled=sources.filter(s=>s.Enabled);
  const now=new Date();
@@ -181,23 +181,40 @@ const views={
 let report=null, requestNumber=0;
 function drawReport(){
  if(!report)return;
- const t=report.total, pct=x=>x.applications?(x.interviews*100/x.applications).toFixed(1)+'%':'—';
- const rows=report.groups[$('breakdown').value];
- $('funnel').innerHTML=`<div class="metrics">${[[t.applications,'Applied'],[t.screenOrFurther,'Screen or later'],[t.interviews,'Interview or later'],[pct(t),'Interview rate'],[t.offers,'Offers']].map(([v,k])=>`<div><b>${v}</b>${k}</div>`).join('')}</div>
- <p class="section-note">${esc(report.begin||'All dates')} through ${esc(report.today)} · ${t.active} still active. ${report.undated} application records with missing or invalid dates excluded across all periods.</p>
- <div class="report-scroll"><table><thead><tr><th scope="col">Group</th><th>Applied</th><th>Screen+</th><th>Interview+</th><th>Rate</th><th>Offers</th></tr></thead><tbody>${rows.map(r=>`<tr><th scope="row">${esc(r.key)}</th><td>${r.applications}</td><td>${r.screenOrFurther}</td><td>${r.interviews}</td><td>${pct(r)}</td><td>${r.offers}</td></tr>`).join('')}</tbody></table></div>
- <p class="inline-notice">Rate = applications reaching interview or later divided by dated applications. A screen alone does not count as an interview. Active applications can still advance. Proposed email updates are excluded. Small groups are descriptive only.</p>`;
+ const t=report.total, key=$('breakdown').value, rows=report.groups[key];
+ const rate=r=>r.applications>=10?(100*r.interviews/r.applications).toFixed(1)+'%':'—';
+ const labels={
+   outreach:'Documented outreach can come before or after a milestone. Unverified includes missing history. A sent note does not prove delivery or impact.',
+   family:'Title keywords assign one group in priority order, starting with AI and automation, then portfolio, transformation and delivery. The recorded search lane stays separate.',
+   lane:'Search lanes reflect the classification stored on each opportunity.',
+   fit:'Fit is the recorded score. Scores may have changed since the application.',
+   source:'Sources group related provider labels. A general job board label cannot identify the original platform.',
+   path:'Entry path describes how you entered the process. Missing paths stay unrecorded.'
+ };
+ const coverage=report.age?
+   'Applied through '+report.cutoff+' · '+report.recent+' newer applications set aside.':
+   report.recent+' applications are under 21 days old, including '+report.recentActive+' still active.';
+ const intro=t.applications?
+   '<strong>'+t.active+' of '+t.applications+' applications still active</strong>':'<strong>No applications match these dates</strong>';
+ $('funnel').innerHTML=`
+ <div class="metrics">${[[t.applications,'Applied'],[t.screenOrFurther,'Screen or later'],[t.interviews,'Interview or later'],[rate(t),'Interview rate'],[t.offers,'Offers']].map(([v,k])=>`<div><b>${v}</b>${k}</div>`).join('')}</div>
+ <div class="result-context">${intro}<span>${esc(coverage)}</span></div>
+ <p class="section-note">${esc(labels[key])} ${key==='outreach'?report.outreachKnown+' of '+t.applications+' have a documented contact attempt.':''}</p>
+ ${rows.length?`<div class="report-scroll" tabindex="0" role="region" aria-label="Application comparisons"><table><thead><tr><th scope="col">Group</th><th>Applied</th><th>Active</th><th>Screen+</th><th>Interview+</th><th>Rate</th><th>Offers</th></tr></thead><tbody>${rows.map(r=>`<tr><th scope="row">${esc(r.key)}</th><td>${r.applications}</td><td>${r.active}</td><td>${r.screenOrFurther}</td><td><strong>${r.interviews}</strong></td><td>${rate(r)}</td><td>${r.offers}</td></tr>`).join('')}</tbody></table></div>`:''}
+ <p class="section-note">${esc(report.begin||'All dates')} through ${esc(report.age?report.cutoff:report.today)} · ${report.undated} missing or invalid application dates across all periods.</p>
+ <p class="inline-notice">Interview rate counts dated applications reaching interview or later. A screen alone is excluded. Rates are hidden below 10 applications. Results include closed roles and exclude proposed updates. These comparisons cannot establish cause.</p>`;
 }
 async function loadReport(){
  const token=++requestNumber;
  report=null;
  $('funnel').textContent='Checking application history…';
  try{
-   const data=await get('/.netlify/functions/conversions?days='+$('cohort').value);
+   const data=await get('/.netlify/functions/conversions?days='+$('cohort').value+'&age='+$('age').value);
    if(token!==requestNumber)return;
    report=data;drawReport();
  }catch{if(token===requestNumber)$('funnel').textContent='Could not verify application history. Refresh to try again.';}
 }
+$('age').addEventListener('change',loadReport);
 $('cohort').addEventListener('change',loadReport);
 $('breakdown').addEventListener('change',drawReport);
 function showView(name){

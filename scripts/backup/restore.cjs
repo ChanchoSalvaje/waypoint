@@ -55,6 +55,8 @@ function restoreSQL(snapshot){
  }
  if(snapshot.functions.some(fn=>fn.identity==='public.waypoint_backup_export(text,integer)'))
   sql.push('grant execute on function public.waypoint_backup_export(text,integer) to service_role;');
+ if(snapshot.functions.some(fn=>fn.identity==='public.waypoint_conversion_rows()'))
+  sql.push('grant execute on function public.waypoint_conversion_rows() to service_role;');
  if(snapshot.privateView){
   sql.push('revoke all on all tables in schema waypoint_evidence from public,anon,authenticated,service_role;',
     'revoke all on all functions in schema waypoint_evidence from public,anon,authenticated,service_role;',
