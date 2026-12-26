@@ -310,3 +310,21 @@ body[data-view=opportunities] .workspace:not(.full-width){grid-template-columns:
  body[data-view=opportunities] .read-status{font-size:11px}
 }
 @media(max-height:620px){.queue-tools{position:static}.detail:not([hidden]){overflow:auto}.detail-body{flex:none!important;overflow:visible}}
+
+/* Keep groups balanced at intermediate widths and let each detail tab wrap. */
+.detail .detail-tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0}
+.detail .detail-tabs button{width:auto;min-width:0;padding:6px 2px}
+@media(max-width:760px){
+ .top nav{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1px;width:100%}
+ .top nav button{min-height:40px;padding:5px 1px}
+ body[data-view=opportunities] main{padding-top:13px}
+ body[data-view=opportunities] .intro{margin-bottom:6px}
+ .queue-row .queue-role{scroll-margin-top:216px}
+}
+@media(max-width:420px){
+ .queue-bar #archive{font-size:12px;gap:4px;white-space:nowrap}
+ #archive input{width:20px;height:20px}
+}
+@media(min-width:901px){
+ .workspace:not(.full-width) .queue-row{scroll-margin-top:186px}
+}

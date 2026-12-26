@@ -20,12 +20,13 @@
    const deadline=!applied&&left>=0&&left<=7;
    const interview=M.isInterviewStage(job.stage),confirmed=link?.group==='prep';
    const urgent=!link&&M.urgent(job,now);
+   const request=link?.group==='request'||(urgent&&M.urgent({...job,nextActionDate:null},now));
    const mine=needs||confirmed||urgent||deadline||(!applied&&!link&&job.stage!=='Saved');
    const label=link?.label || (urgent?'Review next step':interview?'Review interview':job.stage==='Offer'?'Review offer':
      job.stage==='Ready to apply'?'Review application':action.choice|| (applied?'Review status':'Prepare application'));
-   const tier=link?.group==='request'||urgent?9:confirmed?8:job.stage==='Offer'?7:deadline?6:needs?5:
+   const tier=request?9:confirmed?8:job.stage==='Offer'?7:deadline?6:needs||urgent?5:
      interview&&!link?4:mine?3:!applied&&!link?S.order(job,today):0;
-   return {job,action,link,waiting,mine,interview,deadline,closing,label,tier,section:link?.section||(interview?'prep':'brief')};
+   return {job,action,link,urgent,waiting,mine,interview,deadline,closing,label,tier,section:link?.section||(interview?'prep':'brief')};
  }
  function build(jobs,links,now=new Date()){
    const today=M.localDate(now),byId=new Map((links||[]).map(r=>[r.id,r]));
