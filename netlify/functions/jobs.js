@@ -92,6 +92,25 @@ function mapRecord(record) {
   };
 }
 
+// Optional read-only projection. Never block the main queue on a contact outage.
+async function relationships(){
+  try {
+    const store=require('./lib/supabase-store');
+    if(!store.enabled())return null;
+    const {url,key}=store.config();
+    const response=await globalThis.fetch(url+'/rest/v1/rpc/waypoint_relationships',{
+      method:'POST',headers:{apikey:key,'Content-Type':'application/json'},body:'{}',
+      redirect:'error',signal:AbortSignal.timeout(5000)
+    });
+    if(!response.ok)return null;
+    const data=await response.json();
+    if(!Array.isArray(data?.links)||!Array.isArray(data?.events))return null;
+    const project=(rows,keys)=>rows.map(r=>Object.fromEntries(keys.map(k=>[k,r[k]])));
+    return {links:project(data.links,['id','state','touched','due']),
+      events:project(data.events,['id','kind','day','review','mid','checked'])};
+  }catch{return null;}
+}
+exports.relationships=relationships;
 exports.handler = async function (event = {}) {
   const token = serverToken();
 
@@ -106,6 +125,8 @@ exports.handler = async function (event = {}) {
   }
 
   try {
+    const evidence=event.queryStringParameters?.active==='true'&&event.queryStringParameters?.relationships==='1'
+      ?relationships():undefined;
     const records = [];
     let offset;
 
@@ -133,7 +154,7 @@ exports.handler = async function (event = {}) {
       offset = page.offset;
     } while (offset);
 
-    return json(200, { jobs: records.map(mapRecord), asOf: new Date().toISOString() });
+    return json(200, { jobs: records.map(mapRecord), relationships:await evidence, asOf: new Date().toISOString() });
   } catch (err) {
     return json(500, { error: "Unexpected error fetching Airtable data.", detail: String(err) });
   }
