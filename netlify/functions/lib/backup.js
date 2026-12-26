@@ -93,7 +93,7 @@ async function run({store,readSnapshot,key,spendBlock,now=()=>new Date()}){
   for(const item of attempts)if(item.key.slice(9,19)<new Date(+start-32*86400000).toISOString().slice(0,10))await store.delete(item.key);
   const completed={startedAt,state:'success',transferBytes,remainingTransferBytes:policy.maximumMonthlyTransferBytes-monthly-transferBytes,bytes:archive.length,verifiedAt:now().toISOString()};
   await store.setJSON(attempt,completed);await store.setJSON('last-attempt.json',completed);
-  await store.delete('lease.json');return {verified:true,bytes:archive.length,capturedAt:receipt.capturedAt,transferBytes,remainingTransferBytes:completed.remainingTransferBytes};
+  await store.delete('lease.json');return {verified:true,bytes:archive.length,capturedAt:receipt.capturedAt,evidenceTables:Object.keys(verifiedRows).filter(name=>name.startsWith('waypoint_evidence.')).length,transferBytes,remainingTransferBytes:completed.remainingTransferBytes};
  }catch(error){
   // Preserve the last verified recovery point and all older copies on failure.
   const failed={startedAt,state:'failed',phase,transferBytes:Math.max(transferBytes,policy.maximumBackupBytes*3)};

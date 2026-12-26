@@ -7,6 +7,9 @@ const literal=value=>"'"+String(value).replaceAll("'","''")+"'";
 const qualified=name=>name.split('.').map(ident).join('.');
 function restoreSQL(snapshot){
  const sql=['begin;','create schema if not exists waypoint_migration;','revoke all on schema waypoint_migration from public,anon,authenticated;'];
+ if(snapshot.privateView)sql.push('create schema if not exists waypoint_evidence;',
+   'revoke all on schema waypoint_evidence from public,anon,authenticated,service_role;',
+   'set local check_function_bodies=off;');
  for(const table of snapshot.schema){
   if(table.policies?.length)throw Error('Review policies before restoring a snapshot with row policies.');
   sql.push(table.create);
@@ -52,6 +55,17 @@ function restoreSQL(snapshot){
  }
  if(snapshot.functions.some(fn=>fn.identity==='public.waypoint_backup_export(text,integer)'))
   sql.push('grant execute on function public.waypoint_backup_export(text,integer) to service_role;');
+ if(snapshot.privateView){
+  sql.push('revoke all on all tables in schema waypoint_evidence from public,anon,authenticated,service_role;',
+    'revoke all on all functions in schema waypoint_evidence from public,anon,authenticated,service_role;',
+    'create view waypoint_evidence.usable with (security_invoker=true) as '+snapshot.privateView+';',
+    'revoke all on waypoint_evidence.usable from public,anon,authenticated,service_role;',
+    'grant execute on function public.waypoint_backup_private(),public.waypoint_backup_v2(text,integer,text[]),public.waypoint_rehearsal(text,text) to service_role;');
+  for(const [table,col] of [['assessments','rev'],['history','id']]){
+   const name='waypoint_evidence.'+table;
+   sql.push("select setval(pg_get_serial_sequence('"+name+"','"+col+"'),coalesce(max("+col+"),1),count(*)>0) from "+name+";");
+  }
+ }
  for(const table of snapshot.schema)for(const trigger of table.triggers||[])sql.push(trigger+';');
  sql.push('commit;');return sql.join('\n')+'\n';
 }

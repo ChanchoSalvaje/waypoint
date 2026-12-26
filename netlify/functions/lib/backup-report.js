@@ -10,6 +10,7 @@ function event(run,outcome,phase,proof){
   row.captured_at=proof.capturedAt;
   row.archive_bytes=proof.bytes;
   row.transfer_bytes=proof.transferBytes;
+  if(proof.evidenceTables===7)row.evidence_tables=7;
   row.remaining_bytes=proof.remainingTransferBytes;
  }
  return row;
@@ -27,7 +28,7 @@ async function report(run,outcome,phase,proof,deps={}){
   const rows=await response.json(),saved=rows?.[0];
   if(rows?.length!==1||saved.run_id!==run.id||saved.outcome!==outcome||saved.phase!==phase||
      Date.parse(saved.started_at)!==Date.parse(run.start)||
-     (outcome==='verified'&&(saved.archive_bytes!==row.archive_bytes||
+     (outcome==='verified'&&(saved.archive_bytes!==row.archive_bytes||(row.evidence_tables===7&&saved.evidence_tables!==7)||
       Date.parse(saved.captured_at)!==Date.parse(row.captured_at))))throw Error();
   return true;
  }catch{

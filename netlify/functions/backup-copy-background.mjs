@@ -14,7 +14,11 @@ export default async request=>{
   if(!(await store.setJSON('dispatch.json',{consumed:true},{onlyIfMatch:pending.etag})).modified)return;
   const result=await health.observe(pending.data.run,()=>backup.run({store,key:process.env.WAYPOINT_BACKUP_ENCRYPTION_KEY,
     spendBlock:process.env.WAYPOINT_BACKUP_SPEND_BLOCK,
-    readSnapshot:({previous,charge})=>exporter.assemble(exporter.reader(datastore.config(),signal,charge),previous)}));
+    readSnapshot:async ({previous,charge})=>{
+      const snapshot=await exporter.assemble(exporter.reader(datastore.config(),signal,charge),previous);
+      if(!snapshot.privateView)throw Error('Missing protected recovery data');
+      return snapshot;
+    }}));
   console.info('Backup result',result);
  }catch{console.error('Backup did not verify. Check the protected recovery status.');}
 };
