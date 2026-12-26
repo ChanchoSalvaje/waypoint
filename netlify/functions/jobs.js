@@ -111,6 +111,23 @@ async function relationships(){
   }catch{return null;}
 }
 exports.relationships=relationships;
+async function employerReviews(){
+  try {
+    const store=require('./lib/supabase-store');
+    if(!store.enabled())return null;
+    const {url,key}=store.config();
+    const r=await globalThis.fetch(url+'/rest/v1/rpc/waypoint_employer_reviews',{
+      method:'POST',headers:{apikey:key,'Content-Type':'application/json'},body:'{}',
+      redirect:'error',signal:AbortSignal.timeout(3500)
+    });
+    if(!r.ok)return null;
+    const rows=await r.json();
+    const {project}=require('../../public/employers');
+    if(!Array.isArray(rows))return null;
+    return rows.map(row=>project(row)||Object.fromEntries(['id','job','role','company'].map(k=>[k,typeof row?.[k]==='string'?row[k]:''])));
+  }catch{return null;}
+}
+exports.employerReviews=employerReviews;
 exports.handler = async function (event = {}) {
   const token = serverToken();
 
@@ -127,6 +144,7 @@ exports.handler = async function (event = {}) {
   try {
     const evidence=event.queryStringParameters?.active==='true'&&event.queryStringParameters?.relationships==='1'
       ?relationships():undefined;
+    const reviews=evidence?employerReviews():undefined;
     const records = [];
     let offset;
 
@@ -154,7 +172,7 @@ exports.handler = async function (event = {}) {
       offset = page.offset;
     } while (offset);
 
-    return json(200, { jobs: records.map(mapRecord), relationships:await evidence, asOf: new Date().toISOString() });
+    return json(200, { jobs: records.map(mapRecord), relationships:await evidence, employerReviews:await reviews, asOf: new Date().toISOString() });
   } catch (err) {
     return json(500, { error: "Unexpected error fetching Airtable data.", detail: String(err) });
   }
