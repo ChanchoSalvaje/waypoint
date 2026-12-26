@@ -21,6 +21,7 @@ const FIELDS = {
   role:           "fldAGmW3YgUsHNbWe", // Role
   stage:          "fldE1YGHZdjiPIkiR", // Stage (singleSelect)
   fit:            "fldybh7PiN0armOSP", // Fit Score (number, read-only)
+  stability:      "fldXwQ8D4XK1U8mH9",
   excitement:     "fldOzdAtFpCpi2GVU", // Excitement (number, editable 1–5)
   comp:           "fld4neoTZvK52G9l4", // Comp Range
   workMode:       "fldYTT2ylx7e87wo9", // Work Mode (singleSelect)
@@ -62,6 +63,7 @@ function mapRecord(record) {
     role:           f[FIELDS.role] || "",
     stage:          f[FIELDS.stage] || "",
     fit:            f[FIELDS.fit] ?? null,
+    stability:      f[FIELDS.stability] || "",
     excitement:     f[FIELDS.excitement] ?? null,
     comp:           f[FIELDS.comp] || "",
     workMode:       f[FIELDS.workMode] || "",
