@@ -94,7 +94,7 @@ function render(){const active=jobs.filter(j=>M.opportunityMatches(j,'active')&&
  $('stats').innerHTML=[[decide.length,'awaiting a decision'],[research.length,'decision briefs ready'],[replies.length,'roles with reply updates'],[applied.length,'applications in motion']].map(([n,s])=>`<div class="stat"><b>${n}</b><span>${s}</span></div>`).join('');
  const priority = M.shortlist(applied).find(job => M.urgent(job) || M.isAdvancedStage(job.stage));
  const prep = priority && (M.isInterviewStage(priority.stage)||/TYPE:\s*interview/i.test(priority.suggestedUpdate||'')) && (priority.prep?.likely||priority.prep?.questions);
- $('priority-action').innerHTML = priority ? `<article class="priority-panel"><div class="priority-copy"><div class="priority-meta"><small>${prep?'Interview preparation':'Application follow-up'}</small>${fitBadge(priority)}</div><h2>${esc(priority.company)}</h2><b>${esc(priority.role)}</b><p>${esc(short(priority.decisionBrief||priority.nextAction||priority.fitRead,245))}</p><button class="quiet" data-review="${esc(priority.id)}" data-section="${prep?'prep':'brief'}">${prep?'Open interview prep':'Review next step'} →</button></div><img class="priority-art" src="/catalina-sunset.webp" alt="" width="1400" height="467"></article>` : '';
+ $('priority-action').innerHTML = priority ? `<article class="priority-panel"><div class="priority-copy"><div class="priority-meta"><small>${prep?'Interview preparation':'Application follow-up'}</small>${fitBadge(priority)}</div><h2>${esc(priority.company)}</h2><b>${esc(priority.role)}</b><p>${esc(short(priority.decisionBrief||priority.nextAction||priority.fitRead,245))}</p><button class="quiet" data-review="${esc(priority.id)}" data-section="${prep?'prep':'brief'}">${prep?'Open interview prep':'Review next step'} →</button>${prep&&!preview&&window.InterviewCoach?` <button type="button" data-practice="${esc(priority.id)}" class="practice-start">Practice interview</button>`:''}</div><img class="priority-art" src="/catalina-sunset.webp" alt="" width="1400" height="467"></article>` : '';
  renderConnections(active,priority);
  renderPicks(decide);
  const follow=active.filter(j=>j.id!==priority?.id && (j.suggestedUpdate||j.nextAction)).sort((a,b)=>M.rank(b)-M.rank(a));
@@ -300,6 +300,20 @@ function renderReview(r){
  ${renderProof(n.example)}<p>${esc(n.objection)}</p><strong>${esc(n.question)}</strong><p><small>${esc(n.locator)}</small></p></details>`).join('')}
  <p>${esc(a.terms)}</p><p><small>${esc(a.sourceNote)}</small></p>${source}`;
 }
+async function beginPractice(id,button,debrief=false){
+ const job=jobs.find(j=>j.id===id);
+ if(preview||!job||job.stage==='Closed'||!window.InterviewCoach)return;
+ button.disabled=true;
+ try{
+  const d=await get('/.netlify/functions/rehearsal?id='+encodeURIComponent(id));
+  if(!button.isConnected)return;
+  if(!d.available||!window.InterviewCoach.rounds(d.role).length){
+   notify('No current interview exercise. Verify the role and profile in Interview prep.');return;
+  }
+  window.InterviewCoach.launch(job,d.role,debrief);
+ }catch{notify('Practice is unavailable. Please refresh the interview assessment.');}
+ finally{button.disabled=false;}
+}
 async function loadRehearsal(id,host){
  if(!host||preview)return;
  const path='/.netlify/functions/rehearsal?id='+encodeURIComponent(id);
@@ -308,7 +322,12 @@ async function loadRehearsal(id,host){
   const d=await get(path);
   if(!host.isConnected)return;
   if(!d.available){host.innerHTML=fallback;return;}
-  host.innerHTML=renderReview(d.role)+`<h3>Evidence bank</h3>
+  const rounds=window.InterviewCoach?.rounds(d.role)||[];
+  const controls=rounds.length?`<section class="practice-entry"><b>Interview coaching</b>
+  <p>${rounds.length} topics · One question at a time. Practice aloud or type for feedback.</p>
+  <button type="button" class="primary-btn" data-practice="${esc(id)}">Start mock interview</button>
+  <button type="button" class="quiet" data-debrief="${esc(id)}">Interview debrief</button></section>`:'';
+  host.innerHTML=controls+renderReview(d.role)+`<h3>Evidence bank</h3>
   <label>Choose an example<select aria-label="Evidence bank"><option value="">Browse verified examples</option>
   ${(d.bank||[]).map(x=>`<option value="${esc(x.key)}">${esc(x.key)} · ${esc(x.skill)}</option>`).join('')}</select></label>
   <div class="chosen-proof" aria-live="polite"></div>
@@ -357,7 +376,7 @@ async function saveLeadDecision(id,decision){
  }catch(error){notify(error.message);}finally{pendingLeads.delete(id);}
 }
 async function update(id,body){if(preview)return;document.body.classList.add('busy');try{const r=await fetch('/.netlify/functions/update-job',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,...body})});const d=await r.json();if(!r.ok||!d.ok)throw new Error(d.error||'Update failed.');Object.assign(jobs.find(j=>j.id===id),d);render();notify(body.closeReason?'Closed. The record remains in your history.':'Saved to your tracker.');}catch(e){notify(e.message);}finally{document.body.classList.remove('busy');}}
-document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.leadId){saveLeadDecision(b.dataset.leadId,b.dataset.decision);return;}if(b.dataset.view)location.hash=b.dataset.view;if(b.dataset.openOpportunity){location.hash='opportunities';showView('opportunities');review(b.dataset.openOpportunity);}if(b.dataset.review)review(b.dataset.review,b.dataset.section);if(b.hasAttribute('data-dismiss-detail')){selected=null;showHashView();}if(b.dataset.detailTab){detailTab=b.dataset.detailTab;renderDetail();}if(b.dataset.pursue){const j=jobs.find(j=>j.id===b.dataset.pursue);if(j)update(j.id,{pursue:!j.pursue});}if(b.dataset.close){closing=b.dataset.close;$('close-reason').value='';$('close-dialog').showModal();}});
+document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.practice||b.dataset.debrief){beginPractice(b.dataset.practice||b.dataset.debrief,b,!!b.dataset.debrief);return;}if(b.dataset.leadId){saveLeadDecision(b.dataset.leadId,b.dataset.decision);return;}if(b.dataset.view)location.hash=b.dataset.view;if(b.dataset.openOpportunity){location.hash='opportunities';showView('opportunities');review(b.dataset.openOpportunity);}if(b.dataset.review)review(b.dataset.review,b.dataset.section);if(b.hasAttribute('data-dismiss-detail')){selected=null;showHashView();}if(b.dataset.detailTab){detailTab=b.dataset.detailTab;renderDetail();}if(b.dataset.pursue){const j=jobs.find(j=>j.id===b.dataset.pursue);if(j)update(j.id,{pursue:!j.pursue});}if(b.dataset.close){closing=b.dataset.close;$('close-reason').value='';$('close-dialog').showModal();}});
 document.addEventListener('submit',async e=>{if(e.target.id!=='hunter-form')return;e.preventDefault();const form=e.target,values=Object.fromEntries(new FormData(form));form.querySelector('button').disabled=true;try{const r=await fetch('/.netlify/functions/hunter-contact',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(values)});const d=await r.json();if(!r.ok)throw new Error(d.error);$('hunter-result').innerHTML=prose(d.found?`${d.email}\nVerification: ${d.status}\nProvenance: ${d.provenance}\nChecked: ${d.checkedAt}\n${d.caution}\n${d.sources.map(s=>s.uri).join('\n')}`:'No address found.');}catch(err){$('hunter-result').textContent=err.message;}finally{form.querySelector('button').disabled=false;}});
 $('close-form').addEventListener('submit',e=>{e.preventDefault();const reason=$('close-reason').value;if(reason){$('close-dialog').close();update(closing,{closeReason:reason});}});$('cancel-close').addEventListener('click',()=>$('close-dialog').close());$('refresh').addEventListener('click',load);$('search').addEventListener('input',renderOpportunities);$('stage-filter').addEventListener('change',renderOpportunities);
 $('move-filter').addEventListener('change',renderOpportunities);
