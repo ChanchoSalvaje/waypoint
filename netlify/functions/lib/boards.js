@@ -121,7 +121,31 @@ async function fetchBoard(provider, board, fetcher = fetch) {
   throw new Error('Board pagination limit reached.');
 }
 // Broad candidate collection; qualification and final Fit belong to the research pass.
-function candidate(title) { return /\b(ai|artificial intelligence|transformation|pmo|portfolio|program manag(?:er|ement)|strategic initiatives|enterprise applications|business systems|digital services|operational excellence)\b/i.test(title) && !/\b(intern|internship|counsel|attorney)\b/i.test(title); }
+function candidate(title) {
+  // Preserve the existing title families and exclusions. This is an
+  // intentionally provisional title screen, not a Fit or eligibility decision.
+  const original = String(title ?? '');
+  if (/\b(intern|internship|counsel|attorney)\b/i.test(original)) return false;
+  if (/\b(ai|artificial intelligence|transformation|pmo|portfolio|program manag(?:er|ement)|strategic initiatives|enterprise applications|business systems|digital services|operational excellence)\b/i.test(original)) return true;
+
+  // Public ATS titles may use hyphens instead of spaces. Normalize the new
+  // discovery families without changing the prior title screen.
+  const normalized = original.replace(/[-‐‑‒–—]+/g, ' ').replace(/\s+/g, ' ').trim();
+  const leadership = /\b(senior|sr|principal|manager|director|head|lead(?:er)?|supervisor|vp|vice president)\b/i;
+  const adjacent = /\b(program planning|strategy execution|strategic planning|strategic product enablement|enterprise (?:product |technology |systems? |software |digital |applications? )?(?:implementation|delivery)|(?:process|continuous) improvement|operational effectiveness|organizational change|change manag(?:er|ement)|technology operations|business operations)\b/i;
+  if (leadership.test(normalized) && adjacent.test(normalized)) return true;
+  if (/\bproject management office\b/i.test(normalized)) return true;
+
+  // Avoid admitting every generic project title across large feeds. A senior
+  // delivery role or a relevant enterprise/business/technology context is
+  // enough to warrant JD review; sector-specific qualifications come later.
+  const project = /\bproject (?:manag(?:er|ement)|director|lead)\b/i;
+  const relevantScope = /\b(enterprise|strategic|strategy|digital|technology|technical|it|information systems|implementation|healthcare|clinical|quality|business|process|improvement|operations|delivery)\b/i;
+  const seniorScope = /\b(senior|sr|principal|director|head|supervisor|lead)\b/i;
+  const unrelatedProject = /\b(construction|facilities|real estate|civil engineering)\b/i;
+  return project.test(normalized) && (relevantScope.test(normalized) ||
+    (seniorScope.test(normalized) && !unrelatedProject.test(normalized)));
+}
 function planCandidates(jobs, knownIds, inboxKeys) {
   if (knownIds == null) return []; // Honest baseline, no old jobs described as new.
   return jobs.filter(j => !knownIds.has(j.id) && !inboxKeys.has(j.key) && candidate(j.title));
