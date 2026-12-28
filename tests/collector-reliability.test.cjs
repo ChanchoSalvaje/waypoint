@@ -249,3 +249,66 @@ test('Workiva isolated recovery requires due board and provider deadlines and in
  other.fields[S['Last Error']]=`HTTP 429 [wd:1:1:${now+1}]`;
  assert.equal(pace.isolatedWorkiva([row,other],S,now),undefined);
 });
+
+test('broader title discovery retains prior families and admits contextually relevant adjacent roles',()=>{
+  const {candidate}=require('../netlify/functions/lib/boards');
+  for(const title of [
+    'Senior Program Manager','Director of Portfolio Management','AI Enablement Lead',
+    'Customer Access Program Planning Manager','Director, Strategy Execution',
+    'Senior Strategic Product Enablement Manager','Enterprise Product Implementation Manager',
+    'Enterprise Delivery Lead','Project Management Office Director','Senior Project Manager',
+    'Quality Senior Project Manager, Performance Improvement','IT Project Manager','Project Management Supervisor',
+    'Senior Project Manager - Clinical Quality','Project Manager, Enterprise Implementation',
+    'Process Improvement Director','Continuous-Improvement Manager',
+    'Director of Operational Effectiveness','Organizational Change Manager',
+    'Technology Operations Director','Business Operations Lead',
+    'Director, Strategic Planning','PROGRAM-PLANNING MANAGER'
+  ]) assert.equal(candidate(title),true,title);
+});
+
+test('new title families do not automatically admit unrelated generic titles or bypass exclusions',()=>{
+  const {candidate}=require('../netlify/functions/lib/boards');
+  for(const title of [
+    'Project Manager','Project Coordinator','Senior Construction Project Manager',
+    'Project Manager - Facilities','Process Improvement Technician','Business Operations Associate',
+    'Staff Software Engineer','Registered Nurse','Customer Success Specialist',
+    'Program Planning Intern','Enterprise Implementation Attorney',
+    'Project Management Internship','Legal Counsel - Program Management','','Managerial Assistant'
+  ]) assert.equal(candidate(title),false,title);
+});
+
+test('broadened match is a raw lead only; preserved baselines and inbox keys still prevent replay',async()=>{
+  const {planCandidates}=require('../netlify/functions/lib/boards');
+  const makeJob=(id,title)=>({...job,id,key:'gh:'+id,title,url:'https://example.com/job/'+id,apply:'https://example.com/job/'+id});
+  const known=makeJob('known','Director, Strategic Planning');
+  const existing=makeJob('existing','Enterprise Delivery Lead');
+  const fresh=makeJob('fresh','Quality Senior Project Manager, Performance Improvement');
+  const weak=makeJob('weak','Project Coordinator');
+  const jobs=[known,existing,fresh,weak];
+  assert.deepEqual(planCandidates(jobs,null,new Set()),[]);
+  assert.deepEqual(planCandidates(jobs,new Set(['known']),new Set([existing.key])).map(j=>j.id),['fresh']);
+  const f=fixture({baseline:'["known"]',reader:async()=>jobs});
+  f.rows[schema.leads].push({id:'recAlready',fields:{[L['Source Key']]:existing.key,[L.State]:'Ignored'}});
+  await f.handler(event);
+  assert.equal(f.leadCreates(),1);
+  const lead=f.rows[schema.leads].find(r=>r.fields[L['Source Key']]===fresh.key).fields;
+  assert.equal(lead[L.State],'New');
+  assert.equal(lead[L.Role],fresh.title);
+  assert.equal(f.rows[schema.leads].find(r=>r.id==='recAlready').fields[L.State],'Ignored');
+  assert.deepEqual(JSON.parse(f.rows[schema.sources][0].fields[S['Known Job IDs']]),jobs.map(j=>j.id));
+  f.advance();
+  await f.handler(event);
+  assert.equal(f.leadCreates(),1);
+});
+
+test('broad title expansion retains the existing per-board flood guard and last good baseline',async()=>{
+  const jobs=Array.from({length:51},(_,i)=>({...job,id:'new'+i,key:'gh:new'+i,title:'Senior Project Manager'}));
+  const f=fixture({baseline:'["prior"]',reader:async()=>jobs});
+  await f.handler(event);
+  assert.equal(f.leadCreates(),0);
+  const src=f.rows[schema.sources][0].fields;
+  assert.equal(src[S['Known Job IDs']],'["prior"]');
+  assert.equal(src[S['Last Success']],undefined);
+  assert.match(src[S['Last Error']],/More than 50 new matching postings/);
+  assert.equal(f.rows[schema.runs][0].fields[R.Status],'Partial');
+});
