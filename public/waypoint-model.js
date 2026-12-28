@@ -47,6 +47,14 @@
     const last=date(source['Last Success']);
     return !!(source.Enabled && last && last<=now && now-last<=7200000);
   }
+  function sourceCoverage(sources,now=new Date()) {
+    const enabled=sources.filter(s=>s.Enabled===true), paused=sources.filter(s=>s.Enabled!==true);
+    const fresh=enabled.filter(s=>freshSource(s,now)).length;
+    return {registered:sources.length,enabled:enabled.length,paused:paused.length,fresh,
+      overdue:enabled.length-fresh,errors:enabled.filter(s=>s['Last Error']).length,
+      pausedRateLimited:paused.filter(s=>/HTTP 429/.test(s['Last Error']||'')).length,
+      workdayAt100:enabled.filter(s=>s.Provider==='Workday'&&s['Jobs Seen']===100).length};
+  }
   function sourceHealth(source,now=new Date()) { if(!source.Enabled)return {kind:'muted',label:'Paused'};const last=date(source['Last Success']);if(!last)return {kind:'partial',label:'Not yet verified'};if(last>now)return {kind:'partial',label:'Check source timestamp'};if(source['Last Error'])return {kind:'partial',label:'Latest read failed'};return now-last>7200000?{kind:'partial',label:'Read overdue'}:{kind:'ready',label:'Recently read'}; }
   const preparationStages = new Set(['Pursue', 'Tailoring', 'Ready to apply']);
   function opportunityMatches(job, view) {
@@ -127,5 +135,5 @@
     }
     return repeated;
   }
-  return {canonicalStage,sourceKeys,repeatedRecords,isInterviewStage,isAdvancedStage,postRows,inPostReview,stages,date,localDate,days,due,urgent,research,rank,shortlist,safeUrl,freshness,freshSource,sourceHealth,opportunityMatches,opportunityRows,discoveryDay,windowStart,recentPosts};
+  return {canonicalStage,sourceKeys,repeatedRecords,isInterviewStage,isAdvancedStage,postRows,inPostReview,stages,date,localDate,days,due,urgent,research,rank,shortlist,safeUrl,freshness,freshSource,sourceCoverage,sourceHealth,opportunityMatches,opportunityRows,discoveryDay,windowStart,recentPosts};
 });
