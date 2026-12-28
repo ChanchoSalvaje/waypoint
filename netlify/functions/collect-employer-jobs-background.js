@@ -27,7 +27,8 @@ function createHandler(deps = {}) {
     const owners = await readList(schema.runs, { filterByFormula: `{Run Key}='${runKey}'` });
     if (owners.length !== 1 || owners[0].id !== receipt.id) throw new Error('Overlapping collector receipts; reconcile ownership before retrying.');
     const sources = await readList(schema.sources);
-    const boards = sources.filter(r => r.fields[S.Enabled]);
+    const boards = sources.filter(r => r.fields[S.Enabled] === true);
+    const registry = pacing.registryCoverage(sources,S);
     const inbox = await readList(schema.leads, { 'fields[]': [L['Source Key']] }), keys = new Set(inbox.map(r => r.fields[L['Source Key']]));
     let read = 0, written = 0, failures = [], baselines = 0, completed = 0;
     // Parallelize only the independent public reads. Serialize inbox checks,
@@ -45,19 +46,22 @@ function createHandler(deps = {}) {
     // Give a rate-limited tenant a quiet recovery window after other feeds.
     // Absolute provider and tenant deadlines still gate every request.
     const recovering = row => pacing.state(row.fields[S['Last Error']]).strike >= 2;
-    workday.sort((a,b)=>Number(recovering(a))-Number(recovering(b)));
-    const isolated = pacing.isolatedWorkiva(sources,S,+clock());
+    // A single previous 429 is enough to prioritize unaffected boards.
+    // Never infer that the provider-wide cooldown is tenant scoped.
+    const strike = row => pacing.state(row.fields[S['Last Error']]).strike;
+    workday.sort((a,b)=>strike(a)-strike(b));
+    const isolated = pacing.isolatedRecovery(sources,S,+clock());
     if (isolated) batches.push([isolated]);
-    const requiresIsolation = row => row.fields[S.Board]==='workiva.wd503:careers' && pacing.state(row.fields[S['Last Error']]).strike>=6;
+    const requiresIsolation = row => pacing.requiresIsolation(row,S);
     for (const row of workday) if(row!==isolated && !requiresIsolation(row)) batches.push([row]);
     if (trial) batches.push([trial]);
     const cooldown = r => pacing.state(r.fields[S['Last Error']]);
     let blockedUntil = Math.max(0,...sources.filter(wd).map(r=>cooldown(r).provider));
-    let lastEnd = 0, clean = true;
+    let lastEnd = 0, clean = true, chronicAttempted = false;
     const gap=pacing.recoveryGap(workday,S);
-    const policy = {version:4, isolatedWorkiva:isolated ? isolated.id : null, gapMs:gap, limitedWindows:[], active:workday.length, attempted:0, deferred:0, trial:null};
+    const policy = {version:5, isolatedRecovery:isolated ? isolated.id : null, gapMs:gap, limitedWindows:[], active:workday.length, attempted:0, deferred:0, chronicAttempts:0, trial:null};
     for(const row of workday.filter(r=>requiresIsolation(r)&&r!==isolated)) {
-      policy.deferred++;
+      clean = false; policy.deferred++;
       const until=Math.max(blockedUntil,cooldown(row).board);
       failures.push(row.fields[S.Company]+': Workday isolated recovery deferred'+(until>+clock()?' until '+new Date(until).toISOString():' pending 30-minute quiet interval'));
     }
@@ -67,11 +71,19 @@ function createHandler(deps = {}) {
       const first = batch[0], probing = first === trial;
       if (wd(first)) {
         const until = Math.max(blockedUntil,cooldown(first).board);
-        if (probing && (!clean || !workday.length || until > +clock())) continue;
+        if (probing && (!clean || chronicAttempted || !workday.length || until > +clock())) continue;
+        // At most one strongly rate-limited tenant gets a recovery read per
+        // scheduled cycle; do not combine it with a paused diagnostic trial.
+        const chronic = !probing && strike(first)>=4;
+        if (chronic && chronicAttempted) {
+          clean = false; policy.deferred++;
+          failures.push(first.fields[S.Company]+': Workday recovery deferred; another persistent throttle was addressed this cycle.');
+          continue;
+        }
         // When repeated throttling outlasts the standard quiet window, put
         // the recovery read last and give it three uninterrupted minutes.
         // A cooldown ending inside that wait must still be checked afterwards.
-        const quiet = cooldown(first).strike >= 5 ? 180000 : recovering(first) ? 90000 : gap;
+        const quiet = cooldown(first).strike >= 4 ? 180000 : recovering(first) ? 90000 : gap;
         const readyAt = lastEnd ? lastEnd + quiet : 0;
         const canWait = !probing && recovering(first) && until <= readyAt && blockedUntil <= +clock();
         if (until > +clock() && !canWait) {
@@ -92,7 +104,7 @@ function createHandler(deps = {}) {
         }
         if (recovering(first)) policy.recoveryQuietMs = quiet;
         if (probing) policy.trial = {source:first.id, result:'pending'};
-        else policy.attempted++;
+        else { policy.attempted++; if (chronic) { chronicAttempted = true; policy.chronicAttempts++; } }
       }
       const results = await Promise.allSettled(batch.map(async ({id,fields:f}) => {
         const attempt = {id, fields:{[S['Last Attempt']]:clock().toISOString()}};
@@ -142,7 +154,7 @@ function createHandler(deps = {}) {
           let reason = err.message;
           if (wd(row) && (err.status === 429 || err.retryAfter)) {
             reason = pacing.backoff(err,f[S['Last Error']],+clock());
-            blockedUntil = pacing.state(reason).provider;
+            blockedUntil = Math.max(blockedUntil,pacing.state(reason).provider);
           }
           if (probing) policy.trial.result = 'failed';
           failures.push(f[S.Company]+': '+reason);
@@ -156,7 +168,7 @@ function createHandler(deps = {}) {
         }
       }
     }
-    const finished = { id: receipt.id, fields: { [R['Finished At']]: clock().toISOString(), [R.Status]: failures.length ? 'Partial' : 'Success', [R['Items Read']]: read, [R['Items Written']]: written, [R.Details]: JSON.stringify({ boards: boards.length, completed, baselines, failures, workday:policy, coordination: 'Read-before-write; not an atomic lock.', capacity: MAX_BOARDS, coverage: 'Direct employer feeds only. Workday sitemaps can be partial. SmartRecruiters covers US listings.' }) } };
+    const finished = { id: receipt.id, fields: { [R['Finished At']]: clock().toISOString(), [R.Status]: failures.length ? 'Partial' : 'Success', [R['Items Read']]: read, [R['Items Written']]: written, [R.Details]: JSON.stringify({ boards: boards.length, completed, baselines, failures, registry, workday:policy, coordination: 'Read-before-write; not an atomic lock.', capacity: MAX_BOARDS, coverage: 'Direct employer feeds only. Workday sitemaps can be partial. SmartRecruiters covers US listings.' }) } };
     await save(schema.runs, [finished], 'PATCH'); await verify(schema.runs, [finished]);
     return json(200, { boards: boards.length, read, written, failures });
   } catch (err) {

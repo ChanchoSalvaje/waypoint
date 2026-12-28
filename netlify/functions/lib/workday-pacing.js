@@ -12,10 +12,14 @@ function state(message) {
     {strike:/HTTP 429/.test(message) ? 1 : 0, board:0, provider:0};
 }
 function backoff(error, previous, now) {
-  const strike = Math.min(6, state(previous).strike+1);
+  const prior = state(previous);
+  const strike = Math.min(6, prior.strike+1);
   const retry = retryAt(error.retryAfter,now);
-  const board = Math.max(retry, now + Math.min(24, 2**strike)*hour);
-  const provider = Math.max(retry, now + Math.min(6, 2**(strike-2))*hour);
+  // Repeatedly throttled boards get fewer requests, not a weaker provider
+  // cooldown. Existing deadlines and explicit Retry-After are lower bounds.
+  const boardHours = strike >= 6 ? 72 : strike === 5 ? 48 : 2**strike;
+  const board = Math.max(prior.board, retry, now + boardHours*hour);
+  const provider = Math.max(prior.provider, retry, now + Math.min(6, 2**(strike-2))*hour);
   return error.message+' [wd:'+strike+':'+board+':'+provider+']';
 }
 // Only explicitly enrolled, still paused, never-baselined feeds are eligible.
@@ -62,20 +66,31 @@ function recoveryGap(rows, S) {
 module.exports.recentIds=recentIds;
 module.exports.recoveryGap=recoveryGap;
 
-// Workiva continued to throttle after the full three-minute end-of-batch quiet
-// period. Try at most one due recovery read at the beginning of a Workday
-// batch, but only after a verified 30-minute inter-run quiet window. If it
-// throttles again, the ordinary Retry-After/backoff stops subsequent reads.
-function isolatedWorkiva(rows, S, now) {
-  const wd=rows.filter(r=>r.fields[S.Provider]==='Workday');
-  const eligible=wd.filter(r=>r.fields[S.Enabled] &&
-    r.fields[S.Board]==='workiva.wd503:careers' &&
-    state(r.fields[S['Last Error']]).strike>=6);
-  if(eligible.length!==1) return undefined;
-  const row=eligible[0];
-  const last=Math.max(0,...wd.map(r=>Date.parse(r.fields[S['Last Attempt']])||0));
-  const until=Math.max(state(row.fields[S['Last Error']]).board,
-    ...wd.map(r=>state(r.fields[S['Last Error']]).provider));
-  return last>0 && now-last>=30*60000 && until<=now ? row : undefined;
+// Persistently throttled tenants need an isolated recovery opportunity. Use
+// only an ordinary scheduled cycle after both absolute deadlines and a
+// verified provider quiet interval. If several qualify, choose the oldest
+// attempt. A new rate limit still stops all subsequent Workday reads.
+function requiresIsolation(row, S) {
+  return row.fields[S.Provider]==='Workday' && row.fields[S.Enabled] === true &&
+    state(row.fields[S['Last Error']]).strike >= 6;
 }
-module.exports.isolatedWorkiva=isolatedWorkiva;
+function isolatedRecovery(rows, S, now) {
+  const wd=rows.filter(r=>r.fields[S.Provider]==='Workday');
+  const last=Math.max(0,...wd.map(r=>Date.parse(r.fields[S['Last Attempt']])||0));
+  const provider=Math.max(0,...wd.map(r=>state(r.fields[S['Last Error']]).provider));
+  if (!last || now-last<30*60000 || provider>now) return undefined;
+  return wd.filter(r=>requiresIsolation(r,S) && state(r.fields[S['Last Error']]).board<=now)
+    .sort((a,b)=>(a.fields[S['Last Attempt']]||'').localeCompare(b.fields[S['Last Attempt']]||'') ||
+      a.id.localeCompare(b.id))[0];
+}
+function registryCoverage(rows, S) {
+  const enabled=rows.filter(r=>r.fields[S.Enabled]===true);
+  const paused=rows.filter(r=>r.fields[S.Enabled]!==true);
+  const workday=rows.filter(r=>r.fields[S.Provider]==='Workday');
+  return {registered:rows.length, enabled:enabled.length, paused:paused.length,
+    pausedRateLimited:paused.filter(r=>/HTTP 429/.test(r.fields[S['Last Error']]||'')).length,
+    workdayRegistered:workday.length, workdayEnabled:workday.filter(r=>r.fields[S.Enabled]===true).length};
+}
+module.exports.requiresIsolation=requiresIsolation;
+module.exports.isolatedRecovery=isolatedRecovery;
+module.exports.registryCoverage=registryCoverage;

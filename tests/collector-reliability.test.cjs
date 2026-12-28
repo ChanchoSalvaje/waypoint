@@ -215,7 +215,7 @@ test('repeatedly throttled board recovers last with a quiet window',async()=>{
   f.sources[1].fields[S['Last Error']]='HTTP 429 [wd:4:1:1]';
   await f.handler(event);
   assert.ok(calls.indexOf('A')>calls.indexOf('B'));
-  assert.equal(f.waits[0],90000);
+  assert.equal(f.waits[0],180000);
 });
 
 test('persistent rate limits receive a longer quiet window and only one eligible read',async()=>{
@@ -239,15 +239,15 @@ test('no early recovery if a timer returns before the board deadline',async()=>{
   assert.equal(f.sources[1].fields[S['Known Job IDs']],'["old"]');
   assert.equal(f.sources[1].fields[S['Last Success']],undefined);
 });
-test('Workiva isolated recovery requires due board and provider deadlines and inter-run quiet',()=>{
- const now=Date.parse('2026-12-25T07:00:00Z'), row={id:'workiva',fields:{[S.Enabled]:true,[S.Provider]:'Workday',[S.Board]:'workiva.wd503:careers',[S['Last Error']]:`HTTP 429 [wd:6:${now-1}:${now-1}]`,[S['Last Attempt']]:new Date(now-86400000).toISOString()}};
+test('isolated recovery requires due board and provider deadlines and inter-run quiet',()=>{
+ const now=Date.parse('2026-12-25T07:00:00Z'), row={id:'fixture-tenant',fields:{[S.Enabled]:true,[S.Provider]:'Workday',[S.Board]:'example.wd5:Careers',[S['Last Error']]:`HTTP 429 [wd:6:${now-1}:${now-1}]`,[S['Last Attempt']]:new Date(now-86400000).toISOString()}};
  const other={id:'other',fields:{[S.Provider]:'Workday',[S['Last Attempt']]:new Date(now-3600000).toISOString()}};
- assert.equal(pace.isolatedWorkiva([row,other],S,now),row);
+ assert.equal(pace.isolatedRecovery([row,other],S,now),row);
  other.fields[S['Last Attempt']]=new Date(now-60000).toISOString();
- assert.equal(pace.isolatedWorkiva([row,other],S,now),undefined);
+ assert.equal(pace.isolatedRecovery([row,other],S,now),undefined);
  other.fields[S['Last Attempt']]=new Date(now-3600000).toISOString();
  other.fields[S['Last Error']]=`HTTP 429 [wd:1:1:${now+1}]`;
- assert.equal(pace.isolatedWorkiva([row,other],S,now),undefined);
+ assert.equal(pace.isolatedRecovery([row,other],S,now),undefined);
 });
 
 test('broader title discovery retains prior families and admits contextually relevant adjacent roles',()=>{
@@ -311,4 +311,94 @@ test('broad title expansion retains the existing per-board flood guard and last 
   assert.equal(src[S['Last Success']],undefined);
   assert.match(src[S['Last Error']],/More than 50 new matching postings/);
   assert.equal(f.rows[schema.runs][0].fields[R.Status],'Partial');
+});
+
+test('persistent tenant backoff grows while all previous and Retry-After deadlines are preserved',()=>{
+  const now=Date.parse('2026-11-16T01:10:00Z'), hour=3600000;
+  const strike4=`HTTP 429 [wd:4:${now-1}:${now-1}]`;
+  const fifth=pace.backoff({message:'HTTP 429'},strike4,now);
+  assert.deepEqual(pace.state(fifth),{strike:5,board:now+48*hour,provider:now+6*hour});
+  const sixth=pace.backoff({message:'HTTP 429'},fifth,now+49*hour);
+  assert.deepEqual(pace.state(sixth),{strike:6,board:now+121*hour,provider:now+55*hour});
+  const prior=`HTTP 429 [wd:5:${now+120*hour}:${now+96*hour}]`;
+  assert.deepEqual(pace.state(pace.backoff({message:'HTTP 429'},prior,now)),
+    {strike:6,board:now+120*hour,provider:now+96*hour});
+  assert.equal(pace.state(pace.backoff({message:'HTTP 429',retryAfter:'432000'},strike4,now)).provider,now+120*hour);
+});
+test('healthy Workday feeds run before even a first-strike recovery, with new 429 stopping later reads',async()=>{
+  const calls=[], f=pacedFixture(async(p,id)=>{
+    calls.push(id); if(id==='A')throw Object.assign(Error('HTTP 429'),{status:429});return [job];
+  });
+  f.sources[1].fields[S['Last Error']]='HTTP 429 [wd:1:1:1]';
+  await f.handler(event);
+  assert.deepEqual(calls,['fixture','B','A']);
+  assert.ok(f.sources[2].fields[S['Last Success']]);
+  assert.equal(f.sources[1].fields[S['Last Success']],undefined);
+  assert.equal(f.sources[1].fields[S['Known Job IDs']],'["old"]');
+  assert.equal(f.rows[schema.runs][0].fields[R.Status],'Partial');
+});
+test('a paused board cooldown remains a provider-wide lower bound for all enabled tenants',async()=>{
+  const calls=[], f=pacedFixture(async(p,id)=>{calls.push(id);return [job]});
+  const deadline=Date.parse('2026-11-16T03:00:00Z');
+  f.sources[3].fields[S['Last Error']]=`HTTP 429 [wd:2:${deadline}:${deadline}]`;
+  await f.handler(event);
+  assert.deepEqual(calls,['fixture']);
+  assert.equal(f.sources[1].fields[S['Last Success']],undefined);
+  assert.equal(f.sources[2].fields[S['Last Success']],undefined);
+  const detail=JSON.parse(f.rows[schema.runs][0].fields[R.Details]);
+  assert.equal(detail.workday.deferred,2);
+});
+test('only one persistent recovery is attempted and no paused trial shares that cycle',async()=>{
+  const calls=[], f=pacedFixture(async(p,id)=>{calls.push(id);return [job]});
+  for(const i of [1,2])f.sources[i].fields[S['Last Error']]='HTTP 429 [wd:4:1:1]';
+  await f.handler(event);
+  assert.deepEqual(calls,['fixture','A']);
+  assert.equal(f.sources[2].fields[S['Last Success']],undefined);
+  assert.equal(f.sources[2].fields[S['Known Job IDs']],'["old"]');
+  const detail=JSON.parse(f.rows[schema.runs][0].fields[R.Details]);
+  assert.equal(detail.workday.chronicAttempts,1);
+  assert.equal(detail.workday.trial,null);
+  assert.equal(detail.workday.deferred,1);
+  assert.equal(f.rows[schema.runs][0].fields[R.Status],'Partial');
+});
+test('generic isolated recovery selects one oldest due tenant; all shared deadlines still gate',()=>{
+  const now=Date.parse('2026-11-16T01:10:00Z');
+  const row=(id,elapsed,board=1,provider=1)=>({id,fields:{[S.Provider]:'Workday',[S.Enabled]:true,
+    [S['Last Attempt']]:new Date(now-elapsed).toISOString(),[S['Last Error']]:`HTTP 429 [wd:6:${board}:${provider}]`}});
+  const a=row('A',3600000), b=row('B',7200000), c=row('C',86400000,now+1);
+  assert.equal(pace.isolatedRecovery([a,b,c],S,now),b);
+  assert.equal(pace.isolatedRecovery([a,b,c,row('D',600000)],S,now),undefined);
+  assert.equal(pace.isolatedRecovery([a,b,c,row('D',3600000,1,now+1)],S,now),undefined);
+});
+test('registry and UI count paused sources separately from fresh enabled feeds',async()=>{
+  const f=pacedFixture(async()=>[job]);
+  // A historical failed trial stays paused; an unattempted enrolled board
+  // may only be evaluated under the existing trial rules.
+  for(const row of f.sources.slice(3))delete row.fields[S['Pilot Notes']];
+  await f.handler(event);
+  const detail=JSON.parse(f.rows[schema.runs][0].fields[R.Details]);
+  assert.deepEqual(detail.registry,{registered:5,enabled:3,paused:2,pausedRateLimited:2,workdayRegistered:4,workdayEnabled:2});
+  const now=new Date('2026-11-16T01:10:00Z');
+  const rows=[{Enabled:true,Provider:'Workday','Last Success':now.toISOString(),'Jobs Seen':100},
+    {Enabled:true,'Last Success':'2026-11-15T20:00:00Z','Last Error':'timeout'},
+    {Enabled:false,Provider:'Workday','Last Error':'HTTP 429','Last Success':now.toISOString()},
+    {Enabled:false}];
+  assert.deepEqual(M.sourceCoverage(rows,now),{registered:4,enabled:2,paused:2,fresh:1,overdue:1,errors:1,pausedRateLimited:1,workdayAt100:1});
+  assert.ok(f.sources.slice(3).every(r=>r.fields[S.Enabled]===false && !r.fields[S['Last Success']]));
+});
+test('System view shows registered, enabled, overdue and paused coverage without implying complete employer coverage',()=>{
+ const fs=require('node:fs'),vm=require('node:vm');
+ const code=fs.readFileSync(require.resolve('../public/focus.js'),'utf8');
+ const block=code.slice(code.indexOf('function renderSystem(){'),code.indexOf('const views='));
+ const now=new Date(), node={innerHTML:''};
+ const sources=[{Company:'Example A',Enabled:true,Provider:'Workday','Last Success':now.toISOString(),'Jobs Seen':100},
+   {Company:'Example B',Enabled:false,Provider:'Workday','Last Error':'HTTP 429'},{Company:'Example C',Enabled:true}];
+ const esc=x=>String(x??'');
+ vm.runInNewContext(block+'\nrenderSystem();',{M,ops:{sources,runs:[],coverage:'Synthetic coverage'},$:()=>node,esc,
+   recoveryCard:()=>'',link:(_url,label)=>esc(label),short:x=>esc(x)});
+ assert.match(node.innerHTML,/1 of 2 enabled employer boards read successfully/);
+ assert.match(node.innerHTML,/1 of 3 registered boards recently verified/);
+ assert.match(node.innerHTML,/1 paused, including 1 with a recorded HTTP 429/);
+ assert.match(node.innerHTML,/partial listing window/);
+ assert.match(node.innerHTML,/other discovery channels may still cover/);
 });
